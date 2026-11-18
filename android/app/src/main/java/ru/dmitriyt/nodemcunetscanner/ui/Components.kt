@@ -141,8 +141,9 @@ fun WifiProblemBox(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun KeyValue(key: String, value: String) {
     Row {
-        Text(key, modifier = Modifier.width(96.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontFamily = FontFamily.Monospace)
+        val style = MaterialTheme.typography.bodyMedium
+        Text(key, modifier = Modifier.width(96.dp), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = style, fontFamily = FontFamily.Monospace)
     }
 }
 
