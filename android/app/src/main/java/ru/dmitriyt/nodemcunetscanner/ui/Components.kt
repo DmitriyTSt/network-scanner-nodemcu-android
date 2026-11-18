@@ -1,10 +1,13 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.dmitriyt.nodemcunetscanner.R
 import ru.dmitriyt.nodemcunetscanner.session.UsbProblem
@@ -45,24 +49,51 @@ fun SpinnerText(text: String) {
     }
 }
 
+/**
+ * Шапка со стрелкой «назад». Если передан [progress], под шапкой всегда резервируется слот
+ * под линейный индикатор, чтобы высота шапки не менялась при его появлении.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BackTopBar(title: String, subtitle: String? = null, onBack: () -> Unit) {
-    TopAppBar(
-        title = {
-            Column {
-                Text(title)
-                if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun BackTopBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    progress: (@Composable () -> Unit)? = null,
+) {
+    val bar = @Composable {
+        TopAppBar(
+            title = {
+                Column {
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
-        },
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
-            }
-        },
-    )
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.action_back))
+                }
+            },
+            actions = actions,
+        )
+    }
+    if (progress == null) {
+        bar()
+    } else {
+        Column {
+            bar()
+            Box(modifier = Modifier.fillMaxWidth().height(4.dp)) { progress() }
+        }
+    }
 }
 
 @Composable

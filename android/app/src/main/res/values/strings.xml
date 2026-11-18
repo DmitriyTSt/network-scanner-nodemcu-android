@@ -71,7 +71,6 @@
     <string name="scan_last_result_partial">Последний результат: %1$d уст. (неполный)</string>
     <string name="scan_needs_wifi">Для нового сканирования подключите плату к Wi-Fi.</string>
     <string name="scan_screen_title">Сканирование сети</string>
-    <string name="scan_found_so_far">Найдено: %1$d</string>
     <string name="scan_stop_title">Остановить сканирование?</string>
     <string name="scan_stop_text">Найденные устройства останутся как неполный результат.</string>
     <string name="action_stop">Остановить</string>
@@ -80,9 +79,12 @@
     <string name="action_cancel_scan">Отменить</string>
     <string name="scan_cancelling">Отмена…</string>
     <string name="scan_running">Сканирование…</string>
-    <string name="scan_done">Готово: найдено устройств — %1$d</string>
-    <string name="scan_cancelled">Отменено. Список неполный: %1$d уст.</string>
-    <string name="scan_failed">Прервано: %1$s. Список неполный: %2$d уст.</string>
+    <string name="scan_subtitle_running">%1$s · найдено: %2$d</string>
+    <string name="scan_subtitle_done">Найдено устройств: %1$d</string>
+    <string name="scan_subtitle_cancelled">Отменено: %1$d уст. (неполный)</string>
+    <string name="scan_subtitle_failed">Прервано: %1$d уст. (неполный)</string>
+    <string name="scan_snack_cancelled">Сканирование отменено. Список неполный.</string>
+    <string name="scan_snack_failed">Сканирование прервано: %1$s</string>
     <string name="scan_partial_hint">Отсутствие устройства в неполном списке не означает, что оно отключено.</string>
     <string name="scan_empty_hint">Отсутствие устройства в списке не означает, что оно выключено: спящие устройства и сети с изоляцией клиентов (AP isolation) могут не отвечать.</string>
     <string name="scan_stage_discovery">ARP-обнаружение</string>
