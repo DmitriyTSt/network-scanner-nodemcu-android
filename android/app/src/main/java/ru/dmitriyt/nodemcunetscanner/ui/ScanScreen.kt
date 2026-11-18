@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.dmitriyt.nodemcunetscanner.R
+import ru.dmitriyt.nodemcunetscanner.session.DeviceMerger
 import ru.dmitriyt.nodemcunetscanner.session.Phase
 import ru.dmitriyt.nodemcunetscanner.session.ScanState
 import ru.dmitriyt.nodemcunetscanner.session.ScanStatus
@@ -37,6 +38,11 @@ fun ScanScreen(
     onRescan: () -> Unit,
 ) {
     val scan = state.scan
+    // Плата — обычная строка общего списка, на своём месте по IP (свой IP прошивка в результаты не отдаёт).
+    val rows = buildList {
+        state.wifi?.let { add(ListRow.Self(it)) }
+        scan?.devices?.forEach { add(ListRow.Device(it)) }
+    }.sortedBy { DeviceMerger.ipSortKey(it.ip) }
     Scaffold(
         topBar = {
             BackTopBar(
@@ -78,9 +84,13 @@ fun ScanScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                state.wifi?.let { wifi -> item(key = "self") { SelfRow(wifi) } }
+                items(rows, key = { it.key }) { row ->
+                    when (row) {
+                        is ListRow.Self -> SelfRow(row.wifi)
+                        is ListRow.Device -> DeviceRow(row.device)
+                    }
+                }
                 if (scan != null) {
-                    items(scan.devices, key = { it.mac ?: it.ip }) { DeviceRow(it) }
                     item(key = "hint") {
                         Text(
                             stringResource(if (scan.partial) R.string.scan_partial_hint else R.string.scan_empty_hint),
@@ -134,6 +144,21 @@ private fun ScanSummary(scan: ScanState) {
             content = MaterialTheme.colorScheme.onErrorContainer,
         )
         ScanStatus.RUNNING -> Unit
+    }
+}
+
+private sealed interface ListRow {
+    val ip: String
+    val key: String
+
+    data class Self(val wifi: WifiInfo) : ListRow {
+        override val ip: String get() = wifi.ip
+        override val key: String get() = "self"
+    }
+
+    data class Device(val device: ScannedDevice) : ListRow {
+        override val ip: String get() = device.ip
+        override val key: String get() = device.mac ?: device.ip
     }
 }
 
