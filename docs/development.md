@@ -7,6 +7,7 @@ nodemcu/   прошивка ESP8266 (PlatformIO, Arduino core 3.1.2)
   lib/netcore/   чистая логика: разбор строк, очередь событий, подсеть (unit-тесты на Mac)
   src/           UART-протокол, Wi-Fi, ARP/ICMP, сканер
 android/   приложение (Kotlin, Compose, AGP 9.3.1, Gradle 9.7.1)
+  ui/            экраны: главный (плата, Wi-Fi, вход в скан), «Сети Wi-Fi», «Сканирование»
 tools/     nmcu.py — хост-клиент протокола для проверки платы с компьютера
 ```
 
@@ -36,7 +37,7 @@ python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements
 tools/.venv/bin/python tools/nmcu.py hello
 ```
 
-`status`, `scan [--cancel-after N]`, `raw '<json>'`, `monitor` — короткие команды. Для Wi-Fi используйте `session --fifo <путь>`: SSID и пароль вводятся в терминале (пароль скрыт и не пишется в лог `--log`), дальше команды `scan`, `scan 2`, `status`, `wifi`, `raw <json>`, `quit` пишутся построчно в FIFO.
+`status`, `scan [--cancel-after N]`, `wifiscan [--cancel]`, `raw '<json>'`, `monitor` — короткие команды. Для Wi-Fi используйте `session --fifo <путь>`: SSID и пароль вводятся в терминале (пароль скрыт и не пишется в лог `--log`), дальше команды `scan`, `scan 2`, `wifiscan`, `status`, `wifi`, `raw <json>`, `quit` пишутся построчно в FIFO.
 
 ## Android
 

@@ -1,5 +1,5 @@
 // Прошивка NodeMCU для network-scanner: USB JSON Lines (docs/protocol.md).
-// Этап 1: hello, wifi_connect, wifi_status, scan_start(quick), cancel.
+// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick), cancel.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -10,10 +10,11 @@
 #include "output.h"
 #include "scanner.h"
 #include "wifi_ctl.h"
+#include "wifi_scan.h"
 
 namespace {
 
-enum class OpKind { None, WifiConnect, Scan };
+enum class OpKind { None, WifiConnect, WifiScan, Scan };
 
 struct Operation {
   OpKind kind = OpKind::None;
@@ -25,6 +26,7 @@ netcore::LineReader reader;
 Output out;
 WifiCtl wifi;
 Scanner scanner;
+WifiScan wifi_scan;
 Operation op;
 bool hello_done = false;
 
@@ -37,6 +39,7 @@ bool opEvent(const char* name, JsonVariantConst data, bool critical) {
 
 void finishOp() {
   if (op.kind == OpKind::Scan) scanner.stop();
+  if (op.kind == OpKind::WifiScan) wifi_scan.stop();
   op.kind = OpKind::None;
   op.id[0] = 0;
 }
@@ -75,6 +78,8 @@ void cmdHello(const char* id, JsonObjectConst data) {
   d["board"] = "esp8266";
   d["ready"] = true;
   d["mac"] = WiFi.macAddress();
+  JsonArray caps = d["capabilities"].to<JsonArray>();
+  caps.add("wifi_scan");
   result(id, d.as<JsonVariantConst>());
 }
 
@@ -110,6 +115,17 @@ void cmdWifiConnect(const char* id, JsonObject data) {
   wipeString(pass);
   JsonDocument d;
   d["state"] = "connecting";
+  opEvent("wifi_state", d.as<JsonVariantConst>(), false);
+}
+
+void cmdWifiScan(const char* id) {
+  if (!wifi_scan.start()) {
+    out.error(id, "WIFI_ERROR", "Wi-Fi scan could not be started", true);
+    return;
+  }
+  beginOp(OpKind::WifiScan, id);
+  JsonDocument d;
+  d["state"] = "scanning";
   opEvent("wifi_state", d.as<JsonVariantConst>(), false);
 }
 
@@ -149,6 +165,8 @@ void cmdCancel(const char* id, JsonObjectConst data) {
   if (op.kind == OpKind::Scan) {
     d["checked"] = scanner.checked();
     d["devices"] = scanner.devices();
+  } else if (op.kind == OpKind::WifiScan) {
+    d["networks"] = wifi_scan.emitted();
   } else if (op.kind == OpKind::WifiConnect) {
     wifi.cancel();
   }
@@ -183,7 +201,7 @@ void handleLine(char* line, size_t len) {
   }
   JsonObject data = doc["data"].as<JsonObject>();
   bool known = !strcmp(name, "hello") || !strcmp(name, "wifi_status") || !strcmp(name, "wifi_connect") ||
-               !strcmp(name, "scan_start") || !strcmp(name, "cancel");
+               !strcmp(name, "scan_start") || !strcmp(name, "cancel") || !strcmp(name, "wifi_scan");
   if (!known) {
     out.error(id, "INVALID_COMMAND", "Unknown command", false);
   } else if (strcmp(name, "hello") == 0) {
@@ -200,6 +218,8 @@ void handleLine(char* line, size_t len) {
     cmdWifiConnect(id, data);
   } else if (strcmp(name, "scan_start") == 0) {
     cmdScanStart(id, data);
+  } else if (strcmp(name, "wifi_scan") == 0) {
+    cmdWifiScan(id);
   }
   wipeString(doc["data"]["password"]);
 }
@@ -244,6 +264,21 @@ void stepOperation() {
       }
       if (p == WifiCtl::Poll::Failed) {
         failOp(code, message, true);
+        return;
+      }
+      break;
+    }
+    case OpKind::WifiScan: {
+      WifiScan::Status s = wifi_scan.step(out, op.id, &code, &message);
+      if (s == WifiScan::Status::Failed) {
+        failOp(code, message, true);
+        return;
+      }
+      if (s == WifiScan::Status::Done) {
+        JsonDocument d;
+        d["count"] = wifi_scan.emitted();
+        opEvent("done", d.as<JsonVariantConst>(), true);
+        finishOp();
         return;
       }
       break;

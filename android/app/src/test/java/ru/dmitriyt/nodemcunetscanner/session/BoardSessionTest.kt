@@ -55,7 +55,11 @@ class BoardSessionTest {
     private fun FakeLink.standardBoard(wifiConnected: Boolean = false) {
         respond = { name, id, _ ->
             when (name) {
-                "hello" -> emit("result", id, """{"protocol":1,"firmware":"0.1.0","board":"esp8266","ready":true}""")
+                "hello" -> emit(
+                    "result",
+                    id,
+                    """{"protocol":1,"firmware":"0.2.0","board":"esp8266","ready":true,"capabilities":["wifi_scan"]}""",
+                )
                 "wifi_status" -> emit(
                     "result",
                     id,
@@ -78,7 +82,8 @@ class BoardSessionTest {
         s.attach(link)
         runCurrent()
         assertEquals(Phase.WIFI_PROFILE_REQUIRED, s.state.value.phase)
-        assertEquals("0.1.0", s.state.value.board?.firmware)
+        assertEquals("0.2.0", s.state.value.board?.firmware)
+        assertTrue(s.state.value.board!!.canScanWifi)
         assertNull(s.state.value.usbProblem)
     }
 
@@ -309,6 +314,68 @@ class BoardSessionTest {
         assertNull(st.wifi)
         assertEquals("WIFI_LOST", st.wifiProblem?.code)
         assertTrue(st.scan!!.partial)
+    }
+
+    @Test
+    fun `wifi scan merges networks by ssid and blocks other operations`() = runTest {
+        val s = newSession()
+        val link = FakeLink().apply { standardBoard() }
+        s.attach(link)
+        runCurrent()
+        assertTrue(s.scanWifi())
+        runCurrent()
+        assertEquals(WifiScanStatus.RUNNING, s.state.value.wifiScan?.status)
+        assertFalse(s.scanWifi())
+        val id = link.lastId("wifi_scan")
+        link.emit("wifi_network", id, """{"ssid":"Weak","rssi":-80,"channel":1,"auth":"open"}""")
+        link.emit("wifi_network", id, """{"ssid":"Home","rssi":-60,"channel":5,"auth":"wpa2"}""")
+        link.emit("wifi_network", id, """{"ssid":"Home","rssi":-45,"channel":5,"auth":"wpa2"}""")
+        link.emit("wifi_network", id, """{"ssid":"Home","rssi":-70,"channel":11,"auth":"wpa2"}""")
+        link.emit("done", id, """{"count":4}""")
+        runCurrent()
+        val ws = s.state.value.wifiScan!!
+        assertEquals(WifiScanStatus.DONE, ws.status)
+        assertEquals(listOf("Home" to -45, "Weak" to -80), ws.networks.map { it.ssid to it.rssi })
+        assertFalse(ws.networks.last().secure)
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, s.state.value.phase)
+    }
+
+    @Test
+    fun `connect during wifi scan cancels the scan first`() = runTest {
+        val s = newSession()
+        val link = FakeLink().apply { standardBoard() }
+        s.attach(link)
+        runCurrent()
+        s.scanWifi()
+        runCurrent()
+        val scanId = link.lastId("wifi_scan")
+        assertTrue(s.connectWifi("Home", "pw"))
+        runCurrent()
+        val names = link.sent.map { it["name"].toString().trim('"') }
+        assertEquals(listOf("wifi_scan", "cancel", "wifi_connect"), names.takeLast(3))
+        assertEquals(scanId, link.sent[link.sent.size - 2]["data"]!!.jsonObject["target_id"]!!.jsonPrimitive.content)
+        assertEquals(Phase.WIFI_CONNECTING, s.state.value.phase)
+        assertEquals(WifiScanStatus.DONE, s.state.value.wifiScan?.status)
+    }
+
+    @Test
+    fun `old firmware without wifi_scan`() = runTest {
+        val s = newSession()
+        val link = FakeLink()
+        link.respond = { name, id, _ ->
+            when (name) {
+                "hello" -> emit("result", id, """{"protocol":1,"firmware":"0.1.0","board":"esp8266"}""")
+                "wifi_status" -> emit("result", id, """{"connected":false}""")
+                "wifi_scan" -> emit("error", id, """{"code":"INVALID_COMMAND","message":"Unknown command","retryable":false}""")
+            }
+        }
+        s.attach(link)
+        runCurrent()
+        assertFalse(s.state.value.board!!.canScanWifi)
+        s.scanWifi()
+        runCurrent()
+        assertEquals(WifiScanStatus.UNSUPPORTED, s.state.value.wifiScan?.status)
+        assertTrue(s.connectWifi("Home", "pw"))
     }
 
     @Test

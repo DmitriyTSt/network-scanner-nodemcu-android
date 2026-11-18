@@ -44,6 +44,14 @@ class ProtocolCodecTest {
     }
 
     @Test
+    fun `decodes wifi_network`() {
+        val ev = event(
+            """{"v":1,"type":"event","name":"wifi_network","id":"c-1-000004","data":{"ssid":"Example_Home","bssid":"68:FF:7B:00:00:02","rssi":-40,"channel":5,"auth":"wpa2"}}""",
+        )
+        assertEquals(BoardEvent.WifiNetwork("c-1-000004", "Example_Home", "68:FF:7B:00:00:02", -40, 5, "wpa2"), ev)
+    }
+
+    @Test
     fun `unknown event does not crash`() {
         assertEquals(BoardEvent.Unknown("c-9", "port_info"), event("""{"v":1,"type":"event","name":"port_info","id":"c-9","data":{}}"""))
     }

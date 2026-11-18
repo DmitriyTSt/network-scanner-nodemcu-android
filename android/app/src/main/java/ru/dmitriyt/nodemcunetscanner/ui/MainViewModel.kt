@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.ScannerApp
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
+import ru.dmitriyt.nodemcunetscanner.session.WifiScanStatus
 import ru.dmitriyt.nodemcunetscanner.wifi.WifiProfile
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,7 +56,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.profiles.delete(profile.id) }
     }
 
-    fun startScan() = app.session.startScan()
+    fun startScan(): Boolean = app.session.startScan()
+
+    fun scanWifi() {
+        app.session.scanWifi()
+    }
+
+    /** Уход с экрана выбора сети: поиск сетей больше не нужен. */
+    fun stopWifiScan() {
+        if (session.value.wifiScan?.status == WifiScanStatus.RUNNING) app.session.cancelOperation()
+    }
 
     fun cancelOperation() = app.session.cancelOperation()
 }

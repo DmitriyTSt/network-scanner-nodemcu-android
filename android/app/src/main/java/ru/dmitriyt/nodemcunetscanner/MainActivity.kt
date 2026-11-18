@@ -6,7 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import ru.dmitriyt.nodemcunetscanner.ui.AppTheme
-import ru.dmitriyt.nodemcunetscanner.ui.MainScreen
+import ru.dmitriyt.nodemcunetscanner.ui.AppNavigation
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as ScannerApp
@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AppTheme {
-                MainScreen()
+                AppNavigation()
             }
         }
     }

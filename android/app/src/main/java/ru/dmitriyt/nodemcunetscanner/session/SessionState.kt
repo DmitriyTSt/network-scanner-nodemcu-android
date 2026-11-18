@@ -22,7 +22,37 @@ sealed interface UsbProblem {
     data object BoardRebooted : UsbProblem
 }
 
-data class BoardInfo(val firmware: String, val protocol: Int, val board: String, val mac: String?)
+data class BoardInfo(
+    val firmware: String,
+    val protocol: Int,
+    val board: String,
+    val mac: String?,
+    val capabilities: Set<String> = emptySet(),
+) {
+    val canScanWifi: Boolean get() = CAP_WIFI_SCAN in capabilities
+
+    companion object {
+        const val CAP_WIFI_SCAN = "wifi_scan"
+    }
+}
+
+/** Сеть, которую видит плата. Одна запись на SSID — с самым сильным сигналом. */
+data class VisibleNetwork(
+    val ssid: String,
+    val rssi: Int,
+    val channel: Int?,
+    val auth: String,
+) {
+    val secure: Boolean get() = auth != "open"
+}
+
+enum class WifiScanStatus { RUNNING, DONE, FAILED, UNSUPPORTED }
+
+data class WifiScanState(
+    val status: WifiScanStatus,
+    val networks: List<VisibleNetwork> = emptyList(),
+    val errorCode: String? = null,
+)
 
 data class WifiInfo(
     val ssid: String,
@@ -80,4 +110,5 @@ data class SessionState(
     val wifiProblem: WifiProblem? = null,
     val connectingSsid: String? = null,
     val scan: ScanState? = null,
+    val wifiScan: WifiScanState? = null,
 )

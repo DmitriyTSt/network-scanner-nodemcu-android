@@ -90,6 +90,14 @@ object ProtocolCodec {
             source = d.string("source") ?: "unknown",
             fields = d["fields"] as? JsonObject ?: JsonObject(emptyMap()),
         )
+        "wifi_network" -> BoardEvent.WifiNetwork(
+            id = id,
+            ssid = requireNotNull(d.string("ssid")) { "ssid is required" },
+            bssid = d.string("bssid"),
+            rssi = d.int("rssi") ?: -100,
+            channel = d.int("channel"),
+            auth = d.string("auth") ?: "unknown",
+        )
         "heartbeat" -> BoardEvent.Heartbeat(id)
         "done" -> BoardEvent.Done(id, d)
         "cancelled" -> BoardEvent.Cancelled(id, d)

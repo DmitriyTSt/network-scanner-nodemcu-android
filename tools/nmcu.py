@@ -10,7 +10,7 @@
 
 session спрашивает SSID и пароль в терминале (пароль — через getpass, не
 отображается и не пишется в лог), подключает плату к Wi-Fi и затем выполняет
-команды, построчно записываемые в FIFO: hello | status | scan | cancel |
+команды, построчно записываемые в FIFO: hello | status | scan | wifiscan | cancel |
 wifi (повторить подключение) | raw <json> | quit.
 """
 
@@ -169,6 +169,24 @@ def run_scan(board, cancel_after=None):
     return end, devices
 
 
+def run_wifi_scan(board, cancel=False):
+    networks = []
+    cid = board.next_id()
+
+    def on_event(ev):
+        if ev.get("id") == cid and ev.get("name") == "wifi_network":
+            networks.append(ev.get("data", {}))
+            if cancel and len(networks) == 1:
+                board.send("cancel", {"target_id": cid})
+
+    board.send("wifi_scan", {}, cmd_id=cid)
+    end = board.wait_terminal(cid, 6.0, on_event)
+    print("\n== %s, %d networks" % (end.get("name") if end else "TIMEOUT", len(networks)))
+    for n in networks:
+        print("  %-32s %4s dBm  ch%-2s %-8s %s" % (n.get("ssid"), n.get("rssi"), n.get("channel"), n.get("auth"), n.get("bssid")))
+    return end, networks
+
+
 def wifi_connect(board, ssid=None):
     ssid = ssid or input("SSID: ")
     password = getpass.getpass("Пароль Wi-Fi (не отображается): ")
@@ -198,6 +216,8 @@ def session(board, fifo_path):
                     board.hello()
                 elif cmd == "status":
                     board.wait_terminal(board.send("wifi_status"), 3.0)
+                elif cmd.startswith("wifiscan"):
+                    run_wifi_scan(board, cancel=cmd.endswith("cancel"))
                 elif cmd == "wifi":
                     wifi_connect(board)
                 elif cmd.startswith("scan"):
@@ -220,6 +240,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("hello")
     sub.add_parser("status")
+    wp = sub.add_parser("wifiscan")
+    wp.add_argument("--cancel", action="store_true", help="отменить после первой сети")
     sp = sub.add_parser("scan")
     sp.add_argument("--cancel-after", type=int, help="отправить cancel после N найденных устройств")
     rp = sub.add_parser("raw")
@@ -240,6 +262,9 @@ def main():
     if args.cmd == "status":
         board.hello()
         board.wait_terminal(board.send("wifi_status"), 3.0)
+    elif args.cmd == "wifiscan":
+        board.hello()
+        run_wifi_scan(board, args.cancel)
     elif args.cmd == "scan":
         board.hello()
         run_scan(board, args.cancel_after)

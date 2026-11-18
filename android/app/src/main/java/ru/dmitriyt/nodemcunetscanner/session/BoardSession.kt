@@ -52,6 +52,7 @@ class BoardSession(
 
         data class WifiConnect(override val id: String, val ssid: String) : Operation
         data class Scan(override val id: String) : Operation
+        data class WifiScan(override val id: String) : Operation
     }
 
     private val _state = MutableStateFlow(SessionState())
@@ -134,7 +135,20 @@ class BoardSession(
         if (link != null && op == null) startHandshake()
     }
 
+    /** Поиск сетей платой. Не меняет фазу; занимает плату как длительная операция. */
+    fun scanWifi(): Boolean {
+        val phase = _state.value.phase
+        if (op != null || (phase != Phase.WIFI_PROFILE_REQUIRED && phase != Phase.READY)) return false
+        val id = nextId()
+        op = Operation.WifiScan(id)
+        _state.update { it.copy(wifiScan = WifiScanState(WifiScanStatus.RUNNING)) }
+        kickWatchdog()
+        sendAsync(ProtocolCodec.encodeCommand("wifi_scan", id))
+        return true
+    }
+
     fun connectWifi(ssid: String, password: String): Boolean {
+        preemptWifiScan()
         val phase = _state.value.phase
         if (op != null || (phase != Phase.WIFI_PROFILE_REQUIRED && phase != Phase.READY)) return false
         val id = nextId()
@@ -157,6 +171,7 @@ class BoardSession(
     }
 
     fun startScan(): Boolean {
+        preemptWifiScan()
         if (op != null || _state.value.phase != Phase.READY) return false
         val id = nextId()
         op = Operation.Scan(id)
@@ -191,6 +206,18 @@ class BoardSession(
     }
 
     // ---- Внутреннее ----------------------------------------------------------------
+
+    /**
+     * Поиск сетей не должен мешать подключению или сканированию: отменяем его.
+     * Плата обрабатывает команды по порядку, поэтому cancel успевает до следующей команды.
+     */
+    private fun preemptWifiScan() {
+        val current = op as? Operation.WifiScan ?: return
+        finishOp()
+        _state.update { s -> s.copy(wifiScan = s.wifiScan?.copy(status = WifiScanStatus.DONE)) }
+        val target = buildJsonObject { put("target_id", current.id) }
+        sendAsync(ProtocolCodec.encodeCommand("cancel", nextId(), target))
+    }
 
     private fun nextId(): String = "c-%d-%06d".format(generation, ++seq)
 
@@ -231,7 +258,11 @@ class BoardSession(
             return
         }
         handshakeDone = true
-        val board = BoardInfo(firmware, protocol, data.string("board") ?: "?", data.string("mac"))
+        val caps = (data["capabilities"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?.toSet()
+            ?: emptySet()
+        val board = BoardInfo(firmware, protocol, data.string("board") ?: "?", data.string("mac"), caps)
         // Предупреждения о перезагрузке/тайм-ауте остаются видимыми после восстановления связи:
         // это важный сигнал о нестабильном питании или кабеле.
         _state.update {
@@ -334,6 +365,7 @@ class BoardSession(
             when (current) {
                 is Operation.WifiConnect -> onWifiEvent(ev)
                 is Operation.Scan -> onScanEvent(ev)
+                is Operation.WifiScan -> onWifiScanEvent(ev)
             }
         }
         // Иначе — устаревший ID (прошлый сеанс/операция): игнорируем.
@@ -368,6 +400,29 @@ class BoardSession(
             }
             else -> Unit
         }
+    }
+
+    private fun onWifiScanEvent(ev: BoardEvent) {
+        when (ev) {
+            is BoardEvent.WifiNetwork -> updateWifiScan { it.copy(networks = mergeNetwork(it.networks, ev)) }
+            is BoardEvent.Done, is BoardEvent.Cancelled -> {
+                finishOp()
+                updateWifiScan { it.copy(status = WifiScanStatus.DONE) }
+            }
+            is BoardEvent.Error -> {
+                finishOp()
+                val status = if (ev.code == "INVALID_COMMAND") WifiScanStatus.UNSUPPORTED else WifiScanStatus.FAILED
+                updateWifiScan { it.copy(status = status, errorCode = ev.code) }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun mergeNetwork(list: List<VisibleNetwork>, ev: BoardEvent.WifiNetwork): List<VisibleNetwork> {
+        val existing = list.firstOrNull { it.ssid == ev.ssid }
+        if (existing != null && existing.rssi >= ev.rssi) return list
+        val updated = list.filterNot { it.ssid == ev.ssid } + VisibleNetwork(ev.ssid, ev.rssi, ev.channel, ev.auth)
+        return updated.sortedByDescending { it.rssi }
     }
 
     private fun onScanEvent(ev: BoardEvent) {
@@ -438,6 +493,7 @@ class BoardSession(
                 it.copy(status = ScanStatus.FAILED, failureCode = code, failureMessage = message)
             }
             is Operation.WifiConnect -> _state.update { it.copy(connectingSsid = null) }
+            is Operation.WifiScan -> updateWifiScan { it.copy(status = WifiScanStatus.FAILED, errorCode = code) }
         }
     }
 
@@ -482,6 +538,10 @@ class BoardSession(
             delay(timeouts.silenceMs)
             if (op != null) onSilenceTimeout()
         }
+    }
+
+    private inline fun updateWifiScan(crossinline f: (WifiScanState) -> WifiScanState) {
+        _state.update { s -> s.copy(wifiScan = s.wifiScan?.let(f)) }
     }
 
     private inline fun updateScan(crossinline f: (ScanState) -> ScanState) {

@@ -40,6 +40,16 @@ sealed interface BoardEvent {
         val fields: JsonObject,
     ) : BoardEvent
 
+    /** Сеть, которую видит плата (ответ на wifi_scan). */
+    data class WifiNetwork(
+        override val id: String?,
+        val ssid: String,
+        val bssid: String?,
+        val rssi: Int,
+        val channel: Int?,
+        val auth: String,
+    ) : BoardEvent
+
     data class Heartbeat(override val id: String?) : BoardEvent
 
     data class Done(override val id: String?, val data: JsonObject) : BoardEvent

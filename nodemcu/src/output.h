@@ -16,6 +16,8 @@ class Output {
   void clear() { queue_.clear(); }
   size_t highWater() const { return queue_.highWater(); }
   uint32_t lastPushMs() const { return last_push_ms_; }
+  // Свободное место для обычных (некритичных) событий.
+  size_t freeSpace() const { return queue_.freeSpace(false); }
 
  private:
   netcore::EventQueue queue_;

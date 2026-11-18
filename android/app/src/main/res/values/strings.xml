@@ -25,8 +25,6 @@
 
     <!-- Wi-Fi -->
     <string name="wifi_title">Wi-Fi платы</string>
-    <string name="wifi_choose">Выберите сеть для платы (только 2.4 ГГц).</string>
-    <string name="wifi_no_profiles">Сохранённых сетей нет.</string>
     <string name="wifi_connecting">Подключение к «%1$s»…</string>
     <string name="wifi_connected">Подключено к «%1$s»</string>
     <string name="wifi_error_prefix">Ошибка Wi-Fi</string>
@@ -38,9 +36,9 @@
     <string name="wifi_rssi_value">%1$d dBm</string>
     <string name="action_connect">Подключить</string>
     <string name="action_delete">Удалить</string>
-    <string name="action_add_network">Добавить сеть</string>
     <string name="action_change_network">Сменить сеть</string>
-    <string name="action_hide_networks">Скрыть список</string>
+    <string name="action_choose_network">Выбрать сеть</string>
+    <string name="wifi_not_connected">Плата не подключена к Wi-Fi.</string>
     <string name="add_network_title">Новая сеть</string>
     <string name="field_ssid">SSID</string>
     <string name="field_password">Пароль</string>
@@ -50,9 +48,34 @@
     <string name="profile_secret_note">Пароль хранится зашифрованным (Android Keystore) и передаётся плате только при подключении.</string>
     <string name="profile_decrypt_failed">Не удалось расшифровать пароль профиля. Удалите профиль и добавьте его заново.</string>
 
+    <!-- Выбор сети -->
+    <string name="networks_title">Сети Wi-Fi</string>
+    <string name="networks_saved">Сохранённые сети</string>
+    <string name="networks_visible">Видит плата (2.4 ГГц)</string>
+    <string name="networks_searching">Плата ищет сети…</string>
+    <string name="networks_failed">Не удалось получить список сетей. Нажмите «Обновить».</string>
+    <string name="networks_empty">Плата не нашла сетей 2.4 ГГц.</string>
+    <string name="networks_unsupported">Прошивка платы не умеет искать сети — обновите её или введите сеть вручную.</string>
+    <string name="networks_channel">канал %1$d</string>
+    <string name="networks_saved_mark">сохранена</string>
+    <string name="networks_secured">Защищённая сеть</string>
+    <string name="action_refresh">Обновить</string>
+    <string name="action_manual_network">Ввести вручную</string>
+    <string name="action_back">Назад</string>
+
     <!-- Сканирование -->
     <string name="scan_title">Устройства сети</string>
-    <string name="action_scan">Быстрое сканирование</string>
+    <string name="action_scan_network">Сканировать сеть</string>
+    <string name="action_open_results">Открыть результаты</string>
+    <string name="scan_last_result">Последний результат: %1$d уст.</string>
+    <string name="scan_last_result_partial">Последний результат: %1$d уст. (неполный)</string>
+    <string name="scan_needs_wifi">Для нового сканирования подключите плату к Wi-Fi.</string>
+    <string name="scan_screen_title">Сканирование сети</string>
+    <string name="scan_found_so_far">Найдено: %1$d</string>
+    <string name="scan_stop_title">Остановить сканирование?</string>
+    <string name="scan_stop_text">Найденные устройства останутся как неполный результат.</string>
+    <string name="action_stop">Остановить</string>
+    <string name="action_continue_scan">Продолжить</string>
     <string name="action_scan_again">Сканировать снова</string>
     <string name="action_cancel_scan">Отменить</string>
     <string name="scan_cancelling">Отмена…</string>
