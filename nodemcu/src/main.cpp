@@ -1,5 +1,5 @@
 // Прошивка NodeMCU для network-scanner: USB JSON Lines (docs/protocol.md).
-// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick), cancel.
+// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick), ping_start, cancel.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -8,13 +8,15 @@
 #include "config.h"
 #include "line_reader.h"
 #include "output.h"
+#include "ping.h"
 #include "scanner.h"
+#include "subnet.h"
 #include "wifi_ctl.h"
 #include "wifi_scan.h"
 
 namespace {
 
-enum class OpKind { None, WifiConnect, WifiScan, Scan };
+enum class OpKind { None, WifiConnect, WifiScan, Scan, Ping };
 
 struct Operation {
   OpKind kind = OpKind::None;
@@ -27,6 +29,7 @@ Output out;
 WifiCtl wifi;
 Scanner scanner;
 WifiScan wifi_scan;
+Ping ping;
 Operation op;
 bool hello_done = false;
 
@@ -40,6 +43,7 @@ bool opEvent(const char* name, JsonVariantConst data, bool critical) {
 void finishOp() {
   if (op.kind == OpKind::Scan) scanner.stop();
   if (op.kind == OpKind::WifiScan) wifi_scan.stop();
+  if (op.kind == OpKind::Ping) ping.stop();
   op.kind = OpKind::None;
   op.id[0] = 0;
 }
@@ -80,6 +84,7 @@ void cmdHello(const char* id, JsonObjectConst data) {
   d["mac"] = WiFi.macAddress();
   JsonArray caps = d["capabilities"].to<JsonArray>();
   caps.add("wifi_scan");
+  caps.add("ping");
   result(id, d.as<JsonVariantConst>());
 }
 
@@ -154,6 +159,42 @@ void cmdScanStart(const char* id, JsonObjectConst data) {
   opEvent("progress", d.as<JsonVariantConst>(), false);
 }
 
+// Целое поле в диапазоне [lo, hi]; дробные числа, строки и отсутствие поля отклоняются.
+bool intInRange(JsonVariantConst v, long lo, long hi, long* out) {
+  if (!v.is<long>()) return false;
+  long x = v.as<long>();
+  if (x < lo || x > hi) return false;
+  *out = x;
+  return true;
+}
+
+void cmdPingStart(const char* id, JsonObjectConst data) {
+  uint32_t ip = 0;
+  long count = 0, interval_ms = 0, timeout_ms = 0;
+  if (!data["ip"].is<const char*>() || !netcore::parseIpv4(data["ip"].as<const char*>(), &ip)) {
+    out.error(id, "INVALID_ARGUMENT", "ip must be an IPv4 address string", false);
+    return;
+  }
+  if (!intInRange(data["count"], 1, cfg::kPingMaxCount, &count)) {
+    out.error(id, "INVALID_ARGUMENT", "count must be an integer 1-20", false);
+    return;
+  }
+  if (!intInRange(data["interval_ms"], cfg::kPingMinMs, cfg::kPingMaxMs, &interval_ms) ||
+      !intInRange(data["timeout_ms"], cfg::kPingMinMs, cfg::kPingMaxMs, &timeout_ms)) {
+    out.error(id, "INVALID_ARGUMENT", "interval_ms and timeout_ms must be integers 200-5000", false);
+    return;
+  }
+  if (!wifi.connected()) {
+    out.error(id, "NOT_READY", "Wi-Fi is not connected", true);
+    return;
+  }
+  if (!ping.start(id, ip, uint8_t(count), uint32_t(interval_ms), uint32_t(timeout_ms))) {
+    out.error(id, "OUT_OF_MEMORY", "Cannot allocate ICMP socket", true);
+    return;
+  }
+  beginOp(OpKind::Ping, id);
+}
+
 void cmdCancel(const char* id, JsonObjectConst data) {
   const char* target = data["target_id"] | "";
   if (op.kind == OpKind::None || strcmp(target, op.id) != 0) {
@@ -167,6 +208,9 @@ void cmdCancel(const char* id, JsonObjectConst data) {
     d["devices"] = scanner.devices();
   } else if (op.kind == OpKind::WifiScan) {
     d["networks"] = wifi_scan.emitted();
+  } else if (op.kind == OpKind::Ping) {
+    d["sent"] = ping.stats().sent();
+    d["received"] = ping.stats().received();
   } else if (op.kind == OpKind::WifiConnect) {
     wifi.cancel();
   }
@@ -201,7 +245,8 @@ void handleLine(char* line, size_t len) {
   }
   JsonObject data = doc["data"].as<JsonObject>();
   bool known = !strcmp(name, "hello") || !strcmp(name, "wifi_status") || !strcmp(name, "wifi_connect") ||
-               !strcmp(name, "scan_start") || !strcmp(name, "cancel") || !strcmp(name, "wifi_scan");
+               !strcmp(name, "scan_start") || !strcmp(name, "cancel") || !strcmp(name, "wifi_scan") ||
+               !strcmp(name, "ping_start");
   if (!known) {
     out.error(id, "INVALID_COMMAND", "Unknown command", false);
   } else if (strcmp(name, "hello") == 0) {
@@ -220,6 +265,8 @@ void handleLine(char* line, size_t len) {
     cmdScanStart(id, data);
   } else if (strcmp(name, "wifi_scan") == 0) {
     cmdWifiScan(id);
+  } else if (strcmp(name, "ping_start") == 0) {
+    cmdPingStart(id, data);
   }
   wipeString(doc["data"]["password"]);
 }
@@ -300,6 +347,35 @@ void stepOperation() {
       }
       break;
     }
+    case OpKind::Ping: {
+      bool overflow = false;
+      Ping::Status s = ping.step(out, &overflow);
+      if (overflow) {
+        failOp("QUEUE_OVERFLOW", "Outgoing queue is full; ping stopped to avoid losing samples", true);
+        return;
+      }
+      if (s == Ping::Status::Done) {
+        const netcore::PingStats& st = ping.stats();
+        char buf[3][16];  // живут до сериализации в opEvent
+        JsonDocument d;
+        d["sent"] = st.sent();
+        d["received"] = st.received();
+        d["loss_percent"] = st.lossPercent();
+        if (st.hasRtt()) {
+          // Без ответов RTT-полей нет вовсе (docs/protocol.md §8).
+          netcore::formatTenths(st.minTenths(), buf[0], sizeof(buf[0]));
+          netcore::formatTenths(st.avgTenths(), buf[1], sizeof(buf[1]));
+          netcore::formatTenths(st.maxTenths(), buf[2], sizeof(buf[2]));
+          d["rtt_min_ms"] = serialized(buf[0]);
+          d["rtt_avg_ms"] = serialized(buf[1]);
+          d["rtt_max_ms"] = serialized(buf[2]);
+        }
+        opEvent("done", d.as<JsonVariantConst>(), true);
+        finishOp();
+        return;
+      }
+      break;
+    }
   }
 }
 
@@ -317,7 +393,7 @@ void heartbeat() {
 void checkWifiLost() {
   if (!wifi.takeLost()) return;
   out.event("wifi_lost", nullptr, JsonVariantConst(), true);
-  if (op.kind == OpKind::Scan) {
+  if (op.kind == OpKind::Scan || op.kind == OpKind::Ping) {
     failOp("WIFI_LOST", "Wi-Fi connection lost during operation", true);
   }
 }

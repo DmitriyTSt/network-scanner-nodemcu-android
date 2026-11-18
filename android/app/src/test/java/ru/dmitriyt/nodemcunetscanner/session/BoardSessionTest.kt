@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -52,13 +53,13 @@ class BoardSessionTest {
     }
 
     /** Плата, которая отвечает на hello и wifi_status. */
-    private fun FakeLink.standardBoard(wifiConnected: Boolean = false) {
+    private fun FakeLink.standardBoard(wifiConnected: Boolean = false, caps: String = "\"wifi_scan\",\"ping\"") {
         respond = { name, id, _ ->
             when (name) {
                 "hello" -> emit(
                     "result",
                     id,
-                    """{"protocol":1,"firmware":"0.2.0","board":"esp8266","ready":true,"capabilities":["wifi_scan"]}""",
+                    """{"protocol":1,"firmware":"0.2.0","board":"esp8266","ready":true,"capabilities":[$caps]}""",
                 )
                 "wifi_status" -> emit(
                     "result",
@@ -386,6 +387,96 @@ class BoardSessionTest {
         s.attach(link)
         runCurrent()
         assertFalse(s.startScan())
+    }
+
+    @Test
+    fun `ping streams samples and summary`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        assertTrue(s.startPing("192.168.1.50"))
+        runCurrent()
+        assertEquals(Phase.PINGING, s.state.value.phase)
+        val cmd = link.sent.last { it["name"]!!.jsonPrimitive.content == "ping_start" }
+        val data = cmd["data"]!!.jsonObject
+        assertEquals("192.168.1.50", data["ip"]!!.jsonPrimitive.content)
+        assertEquals("4", data["count"]!!.jsonPrimitive.content)
+        assertEquals("1000", data["interval_ms"]!!.jsonPrimitive.content)
+        assertEquals("1000", data["timeout_ms"]!!.jsonPrimitive.content)
+        // Во время ping другие длительные операции не стартуют.
+        assertFalse(s.startScan())
+        val id = link.lastId("ping_start")
+        link.emit("ping_sample", id, """{"seq":1,"status":"reply","rtt_ms":8.4}""")
+        link.emit("ping_sample", id, """{"seq":2,"status":"timeout"}""")
+        runCurrent()
+        assertEquals(listOf(PingSample(1, 8.4), PingSample(2, null)), s.state.value.ping!!.samples)
+        link.emit("done", id, """{"sent":4,"received":3,"loss_percent":25,"rtt_min_ms":7.9,"rtt_avg_ms":8.7,"rtt_max_ms":9.5}""")
+        runCurrent()
+        val st = s.state.value
+        assertEquals(Phase.READY, st.phase)
+        assertEquals(PingStatus.DONE, st.ping!!.status)
+        assertEquals(PingSummary(4, 3, 25, 7.9, 8.7, 9.5), st.ping!!.summary)
+    }
+
+    @Test
+    fun `ping without replies has no rtt`() = runTest {
+        val s = connectedSession()
+        s.startPing("192.168.1.200")
+        runCurrent()
+        val id = currentLink.lastId("ping_start")
+        currentLink.emit("done", id, """{"sent":4,"received":0,"loss_percent":100}""")
+        runCurrent()
+        val summary = s.state.value.ping!!.summary!!
+        assertEquals(100, summary.lossPercent)
+        assertNull(summary.rttAvgMs)
+    }
+
+    @Test
+    fun `dismiss ping cancels running ping`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startPing("192.168.1.50")
+        runCurrent()
+        val id = link.lastId("ping_start")
+        s.dismissPing()
+        runCurrent()
+        assertEquals(id, link.sent.last()["data"]!!.jsonObject["target_id"]!!.jsonPrimitive.content)
+        assertNull(s.state.value.ping)
+        link.emit("cancelled", id, """{"sent":1,"received":1}""")
+        runCurrent()
+        assertEquals(Phase.READY, s.state.value.phase)
+    }
+
+    @Test
+    fun `ping hidden for old firmware`() = runTest {
+        val s = newSession()
+        val link = FakeLink().apply { standardBoard(wifiConnected = true, caps = "\"wifi_scan\"") }
+        s.attach(link)
+        runCurrent()
+        assertFalse(s.state.value.board!!.canPing)
+        assertFalse(s.startPing("192.168.1.50"))
+    }
+
+    @Test
+    fun `scan events for history`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        val events = mutableListOf<BoardSession.ScanEvent>()
+        backgroundScope.launch { s.scanEvents.collect { events += it } }
+        s.startScan()
+        runCurrent()
+        val id = link.lastId("scan_start")
+        link.emit("device_found", id, """{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"arp"}""")
+        runCurrent()
+        // USB пропал во время скана: история получает завершение FAILED.
+        s.detach()
+        runCurrent()
+        val started = events[0] as BoardSession.ScanEvent.Started
+        assertEquals("HomeWiFi", started.ssid)
+        assertEquals("192.168.1.0/24", started.subnet)
+        assertEquals("192.168.1.50", (events[1] as BoardSession.ScanEvent.Device).ip)
+        val finished = events[2] as BoardSession.ScanEvent.Finished
+        assertEquals(ScanStatus.FAILED, finished.status)
+        assertEquals("USB_DISCONNECTED", finished.failureCode)
     }
 
     private lateinit var currentLink: FakeLink

@@ -98,6 +98,12 @@ object ProtocolCodec {
             channel = d.int("channel"),
             auth = d.string("auth") ?: "unknown",
         )
+        "ping_sample" -> BoardEvent.PingSample(
+            id = id,
+            seq = requireNotNull(d.int("seq")) { "seq is required" },
+            status = d.string("status") ?: "unknown",
+            rttMs = d.double("rtt_ms"),
+        )
         "heartbeat" -> BoardEvent.Heartbeat(id)
         "done" -> BoardEvent.Done(id, d)
         "cancelled" -> BoardEvent.Cancelled(id, d)

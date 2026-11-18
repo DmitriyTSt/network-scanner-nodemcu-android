@@ -21,6 +21,10 @@ struct Subnet {
 // Сетевой порядок байт (как в lwIP ip4_addr_t.addr на little-endian) <-> хостовый.
 uint32_t ipFromBytes(const uint8_t b[4]);
 
+// Строгий разбор "a.b.c.d": четыре десятичных октета 0-255, без пробелов,
+// знаков и ведущих нулей ("010" отклоняется). Результат — порядок байт хоста.
+bool parseIpv4(const char* s, uint32_t* out);
+
 // Битовая карта найденных узлов фиксированного размера.
 class HostBitmap {
  public:

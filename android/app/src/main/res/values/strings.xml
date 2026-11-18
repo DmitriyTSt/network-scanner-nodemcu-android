@@ -98,6 +98,82 @@
     <string name="device_rtt">%1$.1f мс</string>
     <string name="device_no_mac">MAC неизвестен</string>
 
+    <string name="profile_delete_title">Удалить сеть «%1$s»?</string>
+    <string name="profile_delete_text">Будут удалены сохранённый пароль и вся история устройств сетей «%1$s».</string>
+
+    <!-- История -->
+    <string name="history_title">История сетей</string>
+    <string name="history_row">%1$s · устройств: %2$d · %3$s</string>
+    <string name="history_row_partial">%1$s · устройств: %2$d · %3$s (неполный)</string>
+    <string name="network_never_scanned">Сеть ещё не сканировалась</string>
+    <string name="network_last_scan">Последний скан: %1$s · устройств: %2$d</string>
+    <string name="network_last_scan_partial">Последний скан: %1$s · устройств: %2$d (неполный)</string>
+    <string name="network_offline_hint">Чтобы просканировать сеть снова, подключите плату к «%1$s».</string>
+
+    <!-- Устройство -->
+    <string name="device_new">new</string>
+    <string name="device_random">random</string>
+    <string name="device_unknown_name">Неизвестное устройство</string>
+    <string name="field_ip">IP</string>
+    <string name="field_mac">MAC</string>
+    <string name="field_vendor">Производитель</string>
+    <string name="field_type">Тип</string>
+    <string name="field_name">Имя</string>
+    <string name="field_note">Заметка</string>
+    <string name="field_status">Статус</string>
+    <string name="field_first_seen">Впервые</string>
+    <string name="field_last_seen">Последний раз</string>
+    <string name="vendor_unknown">неизвестен</string>
+    <string name="vendor_random">не определяется (случайный MAC)</string>
+    <string name="type_none">Не задан</string>
+    <string name="type_router">Роутер</string>
+    <string name="type_phone">Телефон</string>
+    <string name="type_laptop">Ноутбук</string>
+    <string name="type_computer">Компьютер</string>
+    <string name="type_tablet">Планшет</string>
+    <string name="type_tv">Телевизор</string>
+    <string name="type_printer">Принтер</string>
+    <string name="type_camera">Камера</string>
+    <string name="type_smart_home">Умный дом</string>
+    <string name="type_console">Игровая консоль</string>
+    <string name="type_nas">NAS</string>
+    <string name="type_other">Другое</string>
+    <string name="presence_found">Найдено в последнем скане</string>
+    <string name="presence_new">Новое: впервые найдено в последнем скане</string>
+    <string name="presence_pending">Пока не найдено в идущем скане</string>
+    <string name="presence_not_detected">Не обнаружено в последнем скане</string>
+    <string name="presence_unchecked">Не проверено: последний скан неполный</string>
+    <string name="random_mac_explain">Устройство использует случайный (приватный) MAC, поэтому производитель не определяется. Если устройство сменит MAC, оно появится в списке как новое; тогда записи можно объединить вручную.</string>
+    <string name="action_edit">Изменить</string>
+    <string name="action_save">Сохранить</string>
+    <string name="edit_device_title">Данные устройства</string>
+
+    <!-- Ping -->
+    <string name="ping_title">Ping</string>
+    <string name="action_ping">Ping</string>
+    <string name="ping_params">4 пакета, интервал 1 с, тайм-аут 1 с</string>
+    <string name="ping_unavailable_network">Ping доступен, когда плата подключена к сети «%1$s».</string>
+    <string name="ping_unsupported">Прошивка платы не поддерживает ping: нужна версия 0.3.0 или новее.</string>
+    <string name="ping_busy">Плата занята другой операцией.</string>
+    <string name="ping_reply">#%1$d: %2$.1f мс</string>
+    <string name="ping_timeout">#%1$d: нет ответа</string>
+    <string name="ping_summary">Отправлено: %1$d, получено: %2$d, потери: %3$d%%</string>
+    <string name="ping_rtt">RTT мин / сред / макс: %1$.1f / %2$.1f / %3$.1f мс</string>
+    <string name="ping_cancelled">Ping отменён.</string>
+    <string name="ping_failed">Ping прерван: %1$s</string>
+
+    <!-- История устройства и объединение -->
+    <string name="ip_history_title">История IP</string>
+    <string name="ip_history_row">%1$s … %2$s</string>
+    <string name="macs_title">Прежние MAC</string>
+    <string name="action_merge_with">Объединить с…</string>
+    <string name="merge_pick_title">Объединить с устройством</string>
+    <string name="merge_empty">Подходящих записей нет: все остальные устройства хотя бы раз были найдены в одном скане с этим.</string>
+    <string name="merge_confirm_title">Объединить записи?</string>
+    <string name="merge_confirm_text">«%1$s» и «%2$s» станут одним устройством. Останется более старая запись: её имя, тип и заметка важнее, пустые поля дополнятся из второй. История IP и MAC объединятся. Отменить это нельзя.</string>
+    <string name="action_merge">Объединить</string>
+    <string name="merge_suggestion">Возможно, это «%1$s»: у него был тот же IP %2$s и тоже случайный MAC.</string>
+
     <!-- Коды ошибок протокола -->
     <string name="err_WIFI_NOT_FOUND">Сеть не найдена. ESP8266 видит только 2.4 ГГц.</string>
     <string name="err_WIFI_AUTH_FAILED">Не удалось подключиться: проверьте пароль.</string>
@@ -113,4 +189,5 @@
     <string name="err_USB_TIMEOUT">плата перестала отвечать</string>
     <string name="err_USB_DISCONNECTED">USB отключён</string>
     <string name="err_BOARD_REBOOTED">плата перезагрузилась</string>
+    <string name="err_INVALID_ARGUMENT">Плата отклонила параметры команды.</string>
 </resources>

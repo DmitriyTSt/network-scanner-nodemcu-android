@@ -67,6 +67,7 @@ fun NetworksScreen(
 
     var passwordFor by rememberSaveable { mutableStateOf<String?>(null) }
     var manual by rememberSaveable { mutableStateOf(false) }
+    var deleteFor by remember { mutableStateOf<WifiProfile?>(null) }
     val idle = state.phase == Phase.WIFI_PROFILE_REQUIRED || state.phase == Phase.READY
     val scan = state.wifiScan
 
@@ -77,6 +78,21 @@ fun NetworksScreen(
             !net.secure -> onConnectNew(net.ssid, "")
             else -> passwordFor = net.ssid
         }
+    }
+
+    deleteFor?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { deleteFor = null },
+            title = { Text(stringResource(R.string.profile_delete_title, profile.ssid)) },
+            text = { Text(stringResource(R.string.profile_delete_text, profile.ssid)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteFor = null
+                    onDeleteProfile(profile)
+                }) { Text(stringResource(R.string.action_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
     }
 
     Scaffold(topBar = { BackTopBar(title = stringResource(R.string.networks_title), onBack = onBack) }) { padding ->
@@ -93,7 +109,7 @@ fun NetworksScreen(
             if (profiles.isNotEmpty()) {
                 item(key = "saved_header") { SectionHeader(stringResource(R.string.networks_saved)) }
                 items(profiles, key = { "p:" + it.id }) { profile ->
-                    SavedRow(profile, enabled = idle, onConnect = { onConnectProfile(profile) }, onDelete = { onDeleteProfile(profile) })
+                    SavedRow(profile, enabled = idle, onConnect = { onConnectProfile(profile) }, onDelete = { deleteFor = profile })
                 }
             }
 

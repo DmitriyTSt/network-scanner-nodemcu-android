@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.dmitriyt.nodemcunetscanner.R
@@ -148,29 +146,13 @@ fun KeyValue(key: String, value: String) {
     }
 }
 
-@Composable
-fun DeviceLine(ip: String, mac: String?, secondary: String, highlight: Boolean) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(ip, fontWeight = FontWeight.SemiBold)
-                Text(
-                    mac ?: stringResource(R.string.device_no_mac),
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(secondary, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+/** Дата и время для истории: «19.11 14:32», с годом — если не текущий. */
+fun formatTime(ms: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    val year = cal.get(java.util.Calendar.YEAR)
+    cal.timeInMillis = ms
+    val pattern = if (cal.get(java.util.Calendar.YEAR) == year) "dd.MM HH:mm" else "dd.MM.yyyy HH:mm"
+    return java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date(ms))
 }
 
 @Composable
@@ -201,5 +183,6 @@ fun protocolErrorText(code: String, fallback: String): String = when (code) {
     "USB_TIMEOUT" -> stringResource(R.string.err_USB_TIMEOUT)
     "USB_DISCONNECTED" -> stringResource(R.string.err_USB_DISCONNECTED)
     "BOARD_REBOOTED" -> stringResource(R.string.err_BOARD_REBOOTED)
+    "INVALID_ARGUMENT" -> stringResource(R.string.err_INVALID_ARGUMENT)
     else -> if (fallback.isNotBlank()) "$code: $fallback" else code
 }

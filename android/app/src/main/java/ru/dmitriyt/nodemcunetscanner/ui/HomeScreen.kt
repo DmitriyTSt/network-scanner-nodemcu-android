@@ -1,9 +1,13 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -24,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.dmitriyt.nodemcunetscanner.R
+import ru.dmitriyt.nodemcunetscanner.data.NetworkSummary
 import ru.dmitriyt.nodemcunetscanner.session.Phase
 import ru.dmitriyt.nodemcunetscanner.session.ScanState
 import ru.dmitriyt.nodemcunetscanner.session.ScanStatus
@@ -38,12 +43,14 @@ private const val LARGE_SUBNET_HOSTS = 1024L
 fun HomeScreen(
     state: SessionState,
     profileError: Boolean,
+    history: List<NetworkSummary>,
     onGrantUsb: () -> Unit,
     onRetryHandshake: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenNetworks: () -> Unit,
     onStartScan: () -> Unit,
     onOpenResults: () -> Unit,
+    onOpenNetwork: (Long) -> Unit,
 ) {
     var confirmLargeScan by remember { mutableStateOf(false) }
     val startScan = {
@@ -68,6 +75,9 @@ fun HomeScreen(
             }
             if (state.wifi != null || state.scan != null) {
                 item(key = "scan") { ScanEntryCard(state, startScan, onOpenResults) }
+            }
+            if (history.isNotEmpty()) {
+                item(key = "history") { HistoryCard(history, onOpenNetwork) }
             }
         }
     }
@@ -182,5 +192,33 @@ private fun lastResultText(scan: ScanState): String {
         ScanStatus.RUNNING -> stringResource(R.string.scan_running)
         ScanStatus.DONE -> stringResource(R.string.scan_last_result, count)
         ScanStatus.CANCELLED, ScanStatus.FAILED -> stringResource(R.string.scan_last_result_partial, count)
+    }
+}
+
+/** Сети, у которых есть история сканирований; открываются и без платы. */
+@Composable
+private fun HistoryCard(history: List<NetworkSummary>, onOpen: (Long) -> Unit) {
+    SectionCard(title = stringResource(R.string.history_title)) {
+        history.forEach { n ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(n.id) }
+                    .padding(vertical = 6.dp),
+            ) {
+                Text(n.ssid, fontWeight = FontWeight.Medium)
+                val time = n.lastScanAt?.let { formatTime(it) } ?: ""
+                Text(
+                    stringResource(
+                        if (n.lastScanStatus?.partial == true) R.string.history_row_partial else R.string.history_row,
+                        n.subnet,
+                        n.deviceCount,
+                        time,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

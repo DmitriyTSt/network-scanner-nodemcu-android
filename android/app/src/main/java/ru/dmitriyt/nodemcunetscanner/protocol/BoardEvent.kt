@@ -50,6 +50,9 @@ sealed interface BoardEvent {
         val auth: String,
     ) : BoardEvent
 
+    /** Ответ или таймаут одного пакета ping: [rttMs] = null при `timeout`. */
+    data class PingSample(override val id: String?, val seq: Int, val status: String, val rttMs: Double?) : BoardEvent
+
     data class Heartbeat(override val id: String?) : BoardEvent
 
     data class Done(override val id: String?, val data: JsonObject) : BoardEvent

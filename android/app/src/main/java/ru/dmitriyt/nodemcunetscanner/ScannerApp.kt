@@ -5,6 +5,11 @@ import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import ru.dmitriyt.nodemcunetscanner.data.AppDatabase
+import ru.dmitriyt.nodemcunetscanner.data.HistoryRepository
+import ru.dmitriyt.nodemcunetscanner.data.OuiDatabase
+import ru.dmitriyt.nodemcunetscanner.data.ScanRecorder
 import ru.dmitriyt.nodemcunetscanner.session.BoardSession
 import ru.dmitriyt.nodemcunetscanner.usb.UsbBoardConnector
 import ru.dmitriyt.nodemcunetscanner.wifi.WifiProfileStore
@@ -17,15 +22,26 @@ class ScannerApp : Application() {
         private set
     lateinit var profiles: WifiProfileStore
         private set
+    lateinit var db: AppDatabase
+        private set
+    lateinit var oui: OuiDatabase
+        private set
+    lateinit var history: HistoryRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         // Строки протокола логируются только в debug и всегда через ProtocolCodec.redact.
         val log: (String) -> Unit = { if (BuildConfig.DEBUG) Log.d(TAG, it) }
+        db = AppDatabase.create(this)
+        oui = OuiDatabase { assets.open("oui.tsv") }
+        history = HistoryRepository(db.history(), oui)
         session = BoardSession(scope, appVersion = BuildConfig.VERSION_NAME, log = log)
+        ScanRecorder(db.history(), scope, log).start(session.scanEvents)
         connector = UsbBoardConnector(this, session, log)
-        profiles = WifiProfileStore(this)
+        profiles = WifiProfileStore(db.profiles())
+        scope.launch(Dispatchers.IO) { WifiProfileStore.deleteLegacyDataStore(this@ScannerApp) }
         connector.start()
     }
 

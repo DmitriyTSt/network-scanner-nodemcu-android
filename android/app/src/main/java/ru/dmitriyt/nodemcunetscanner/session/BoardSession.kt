@@ -4,10 +4,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,6 +25,7 @@ import ru.dmitriyt.nodemcunetscanner.protocol.Decoded
 import ru.dmitriyt.nodemcunetscanner.protocol.Protocol
 import ru.dmitriyt.nodemcunetscanner.protocol.ProtocolCodec
 import ru.dmitriyt.nodemcunetscanner.protocol.bool
+import ru.dmitriyt.nodemcunetscanner.protocol.double
 import ru.dmitriyt.nodemcunetscanner.protocol.int
 import ru.dmitriyt.nodemcunetscanner.protocol.string
 
@@ -38,6 +42,7 @@ class BoardSession(
     private val timeouts: Timeouts = Timeouts(),
     private val appVersion: String = "0.1.0",
     private val log: (String) -> Unit = {},
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     data class Timeouts(
         val handshakeMs: Long = 2_000,
@@ -53,7 +58,26 @@ class BoardSession(
         data class WifiConnect(override val id: String, val ssid: String) : Operation
         data class Scan(override val id: String) : Operation
         data class WifiScan(override val id: String) : Operation
+        data class Ping(override val id: String) : Operation
     }
+
+    /** Ход сканирования для записи в историю (ScanRecorder). Не теряется: канал без ограничения. */
+    sealed interface ScanEvent {
+        val requestId: String
+
+        data class Started(override val requestId: String, val ssid: String, val subnet: String, val at: Long) : ScanEvent
+        data class Device(
+            override val requestId: String,
+            val mac: String?,
+            val ip: String,
+            val rttMs: Double?,
+            val at: Long,
+        ) : ScanEvent
+        data class Finished(override val requestId: String, val status: ScanStatus, val failureCode: String?, val at: Long) : ScanEvent
+    }
+
+    private val scanChannel = Channel<ScanEvent>(Channel.UNLIMITED)
+    val scanEvents: Flow<ScanEvent> = scanChannel.receiveAsFlow()
 
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -172,14 +196,18 @@ class BoardSession(
 
     fun startScan(): Boolean {
         preemptWifiScan()
-        if (op != null || _state.value.phase != Phase.READY) return false
+        val wifi = _state.value.wifi
+        if (op != null || _state.value.phase != Phase.READY || wifi == null) return false
         val id = nextId()
         op = Operation.Scan(id)
+        scanChannel.trySend(ScanEvent.Started(id, wifi.ssid, wifi.subnet, now()))
         _state.update {
             it.copy(
                 phase = Phase.SCANNING,
                 scan = ScanState(
                     requestId = id,
+                    ssid = wifi.ssid,
+                    subnet = wifi.subnet,
                     status = ScanStatus.RUNNING,
                     stage = null,
                     completed = null,
@@ -193,10 +221,40 @@ class BoardSession(
         return true
     }
 
+    /** Фиксированный ping из карточки устройства: 4 пакета, интервал 1 с, тайм-аут 1 с. */
+    fun startPing(ip: String): Boolean {
+        preemptWifiScan()
+        val s = _state.value
+        if (op != null || s.phase != Phase.READY || s.board?.canPing != true) return false
+        val id = nextId()
+        op = Operation.Ping(id)
+        _state.update {
+            it.copy(phase = Phase.PINGING, ping = PingState(requestId = id, ip = ip, status = PingStatus.RUNNING, count = PING_COUNT))
+        }
+        kickWatchdog()
+        val data = buildJsonObject {
+            put("ip", ip)
+            put("count", PING_COUNT)
+            put("interval_ms", PING_INTERVAL_MS)
+            put("timeout_ms", PING_TIMEOUT_MS)
+        }
+        sendAsync(ProtocolCodec.encodeCommand("ping_start", id, data))
+        return true
+    }
+
+    /** Уход с карточки: идущий ping отменяется, результат больше не нужен. */
+    fun dismissPing() {
+        if (op is Operation.Ping) cancelOperation()
+        _state.update { it.copy(ping = null) }
+    }
+
     fun cancelOperation() {
         val current = op ?: return
         if (current is Operation.Scan) {
             _state.update { s -> s.copy(scan = s.scan?.copy(cancelRequested = true)) }
+        }
+        if (current is Operation.Ping) {
+            _state.update { s -> s.copy(ping = s.ping?.copy(cancelRequested = true)) }
         }
         val target = buildJsonObject { put("target_id", current.id) }
         scope.launch {
@@ -366,6 +424,7 @@ class BoardSession(
                 is Operation.WifiConnect -> onWifiEvent(ev)
                 is Operation.Scan -> onScanEvent(ev)
                 is Operation.WifiScan -> onWifiScanEvent(ev)
+                is Operation.Ping -> onPingEvent(ev)
             }
         }
         // Иначе — устаревший ID (прошлый сеанс/операция): игнорируем.
@@ -428,21 +487,74 @@ class BoardSession(
     private fun onScanEvent(ev: BoardEvent) {
         when (ev) {
             is BoardEvent.Progress -> updateScan { it.copy(stage = ev.stage, completed = ev.completed, total = ev.total) }
-            is BoardEvent.DeviceFound -> updateScan { it.copy(devices = DeviceMerger.found(it.devices, ev)) }
-            is BoardEvent.DeviceInfo -> updateScan { it.copy(devices = DeviceMerger.info(it.devices, ev)) }
+            is BoardEvent.DeviceFound -> {
+                updateScan { it.copy(devices = DeviceMerger.found(it.devices, ev)) }
+                emitScan { ScanEvent.Device(it, ev.mac, ev.ip, ev.rttMs, now()) }
+            }
+            is BoardEvent.DeviceInfo -> {
+                updateScan { it.copy(devices = DeviceMerger.info(it.devices, ev)) }
+                emitScan { ScanEvent.Device(it, ev.mac, ev.ip, ev.fields.double("rtt_ms"), now()) }
+            }
             is BoardEvent.Done -> {
                 finishOp()
                 updateScan { it.copy(status = ScanStatus.DONE, reportedDevices = ev.data.int("devices")) }
+                emitScan { ScanEvent.Finished(it, ScanStatus.DONE, null, now()) }
                 _state.update { it.copy(phase = Phase.READY) }
             }
             is BoardEvent.Cancelled -> {
                 finishOp()
                 updateScan { it.copy(status = ScanStatus.CANCELLED) }
+                emitScan { ScanEvent.Finished(it, ScanStatus.CANCELLED, null, now()) }
                 _state.update { it.copy(phase = Phase.READY) }
             }
             is BoardEvent.Error -> {
                 finishOp()
                 updateScan { it.copy(status = ScanStatus.FAILED, failureCode = ev.code, failureMessage = ev.message) }
+                emitScan { ScanEvent.Finished(it, ScanStatus.FAILED, ev.code, now()) }
+                if (ev.code == "WIFI_LOST") {
+                    _state.update {
+                        it.copy(
+                            phase = Phase.WIFI_PROFILE_REQUIRED,
+                            wifi = null,
+                            wifiProblem = WifiProblem("WIFI_LOST", ev.message),
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(phase = Phase.READY) }
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun onPingEvent(ev: BoardEvent) {
+        when (ev) {
+            is BoardEvent.PingSample -> updatePing { p ->
+                val sample = PingSample(ev.seq, if (ev.status == "reply") ev.rttMs else null)
+                p.copy(samples = (p.samples.filterNot { it.seq == ev.seq } + sample).sortedBy { it.seq })
+            }
+            is BoardEvent.Done -> {
+                finishOp()
+                val d = ev.data
+                val summary = PingSummary(
+                    sent = d.int("sent") ?: 0,
+                    received = d.int("received") ?: 0,
+                    lossPercent = d.int("loss_percent") ?: 0,
+                    rttMinMs = d.double("rtt_min_ms"),
+                    rttAvgMs = d.double("rtt_avg_ms"),
+                    rttMaxMs = d.double("rtt_max_ms"),
+                )
+                updatePing { it.copy(status = PingStatus.DONE, summary = summary) }
+                _state.update { it.copy(phase = Phase.READY) }
+            }
+            is BoardEvent.Cancelled -> {
+                finishOp()
+                updatePing { it.copy(status = PingStatus.CANCELLED) }
+                _state.update { it.copy(phase = Phase.READY) }
+            }
+            is BoardEvent.Error -> {
+                finishOp()
+                updatePing { it.copy(status = PingStatus.FAILED, failureCode = ev.code, failureMessage = ev.message) }
                 if (ev.code == "WIFI_LOST") {
                     _state.update {
                         it.copy(
@@ -464,8 +576,8 @@ class BoardSession(
             it.copy(
                 wifi = null,
                 wifiProblem = WifiProblem("WIFI_LOST", ""),
-                // Активный скан завершится событием error WIFI_LOST от платы.
-                phase = if (op is Operation.Scan) it.phase else Phase.WIFI_PROFILE_REQUIRED,
+                // Активные скан и ping завершатся событием error WIFI_LOST от платы.
+                phase = if (op is Operation.Scan || op is Operation.Ping) it.phase else Phase.WIFI_PROFILE_REQUIRED,
             )
         }
     }
@@ -489,8 +601,12 @@ class BoardSession(
         val current = op ?: return
         finishOp()
         when (current) {
-            is Operation.Scan -> updateScan {
-                it.copy(status = ScanStatus.FAILED, failureCode = code, failureMessage = message)
+            is Operation.Scan -> {
+                updateScan { it.copy(status = ScanStatus.FAILED, failureCode = code, failureMessage = message) }
+                scanChannel.trySend(ScanEvent.Finished(current.id, ScanStatus.FAILED, code, now()))
+            }
+            is Operation.Ping -> updatePing {
+                it.copy(status = PingStatus.FAILED, failureCode = code, failureMessage = message)
             }
             is Operation.WifiConnect -> _state.update { it.copy(connectingSsid = null) }
             is Operation.WifiScan -> updateWifiScan { it.copy(status = WifiScanStatus.FAILED, errorCode = code) }
@@ -544,6 +660,15 @@ class BoardSession(
         _state.update { s -> s.copy(wifiScan = s.wifiScan?.let(f)) }
     }
 
+    private inline fun updatePing(crossinline f: (PingState) -> PingState) {
+        _state.update { s -> s.copy(ping = s.ping?.let(f)) }
+    }
+
+    private inline fun emitScan(f: (String) -> ScanEvent) {
+        val current = op as? Operation.Scan ?: _state.value.scan?.requestId?.let { Operation.Scan(it) } ?: return
+        scanChannel.trySend(f(current.id))
+    }
+
     private inline fun updateScan(crossinline f: (ScanState) -> ScanState) {
         _state.update { s -> s.copy(scan = s.scan?.let(f)) }
     }
@@ -558,4 +683,10 @@ class BoardSession(
         bssid = d.string("bssid"),
         boardMac = d.string("mac"),
     )
+
+    companion object {
+        const val PING_COUNT = 4
+        const val PING_INTERVAL_MS = 1000
+        const val PING_TIMEOUT_MS = 1000
+    }
 }

@@ -37,4 +37,9 @@ constexpr uint32_t kIcmpTimeoutMs = 1000;
 constexpr uint16_t kIcmpId = 0x4E53;  // 'NS'
 constexpr uint16_t kMaxTrackedDevices = 256;
 
+// ping_start: допустимые параметры.
+constexpr uint8_t kPingMaxCount = 20;
+constexpr uint32_t kPingMinMs = 200;   // interval_ms и timeout_ms
+constexpr uint32_t kPingMaxMs = 5000;
+
 }  // namespace cfg

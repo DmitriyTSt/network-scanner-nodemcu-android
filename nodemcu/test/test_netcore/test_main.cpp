@@ -3,6 +3,7 @@
 
 #include "event_queue.h"
 #include "line_reader.h"
+#include "ping_stats.h"
 #include "subnet.h"
 
 using namespace netcore;
@@ -157,6 +158,106 @@ void test_bitmap() {
   TEST_ASSERT_EQUAL(2, bm.count());
 }
 
+void test_parse_ipv4_valid() {
+  uint32_t ip = 0;
+  TEST_ASSERT_TRUE(parseIpv4("192.168.1.50", &ip));
+  TEST_ASSERT_EQUAL_HEX32(0xC0A80132, ip);
+  TEST_ASSERT_TRUE(parseIpv4("0.0.0.0", &ip));
+  TEST_ASSERT_EQUAL_HEX32(0, ip);
+  TEST_ASSERT_TRUE(parseIpv4("255.255.255.255", &ip));
+  TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFF, ip);
+  TEST_ASSERT_TRUE(parseIpv4("10.0.100.9", &ip));
+  TEST_ASSERT_EQUAL_HEX32(0x0A006409, ip);
+}
+
+void test_parse_ipv4_invalid() {
+  const char* bad[] = {"",         "1.2.3",       "1.2.3.4.5",  "256.1.1.1",  "1.2.3.4 ", " 1.2.3.4",
+                       "1..2.3",   "1.2.3.",      ".1.2.3",     "01.2.3.4",   "1.2.3.004", "a.b.c.d",
+                       "1.2.3.-4", "+1.2.3.4",    "1.2.3.4x",   "1000.1.1.1", "1,2,3,4",   "192.168.1.1/24"};
+  uint32_t ip = 0x12345678;
+  for (const char* s : bad) {
+    TEST_ASSERT_FALSE_MESSAGE(parseIpv4(s, &ip), s);
+  }
+  TEST_ASSERT_EQUAL_HEX32(0x12345678, ip);  // при ошибке результат не трогается
+  TEST_ASSERT_FALSE(parseIpv4(nullptr, &ip));
+}
+
+void test_ping_stats_replies() {
+  PingStats st;
+  st.reset();
+  for (int i = 0; i < 4; i++) st.addSent();
+  st.addReply(7900);
+  st.addReply(9500);
+  st.addReply(8650);
+  TEST_ASSERT_EQUAL(4, st.sent());
+  TEST_ASSERT_EQUAL(3, st.received());
+  TEST_ASSERT_EQUAL(25, st.lossPercent());
+  TEST_ASSERT_TRUE(st.hasRtt());
+  TEST_ASSERT_EQUAL(79, st.minTenths());
+  TEST_ASSERT_EQUAL(95, st.maxTenths());
+  TEST_ASSERT_EQUAL(87, st.avgTenths());  // 8683.3 us -> 8.7 ms
+}
+
+void test_ping_stats_no_replies() {
+  PingStats st;
+  st.reset();
+  for (int i = 0; i < 4; i++) st.addSent();
+  TEST_ASSERT_EQUAL(100, st.lossPercent());
+  TEST_ASSERT_FALSE(st.hasRtt());
+  TEST_ASSERT_EQUAL(0, st.received());
+}
+
+void test_ping_stats_loss_rounding_and_empty() {
+  PingStats st;
+  st.reset();
+  TEST_ASSERT_EQUAL(0, st.lossPercent());  // ничего не отправлено
+  for (int i = 0; i < 3; i++) st.addSent();
+  st.addReply(1000);
+  TEST_ASSERT_EQUAL(67, st.lossPercent());  // 2/3
+  st.addReply(1000);
+  TEST_ASSERT_EQUAL(33, st.lossPercent());  // 1/3
+  st.addReply(1000);
+  TEST_ASSERT_EQUAL(0, st.lossPercent());
+  st.reset();
+  for (int i = 0; i < 20; i++) st.addSent();
+  st.addReply(500);
+  TEST_ASSERT_EQUAL(95, st.lossPercent());
+  TEST_ASSERT_EQUAL(5, st.minTenths());
+}
+
+void test_ping_stats_reset_clears_minmax() {
+  PingStats st;
+  st.reset();
+  st.addSent();
+  st.addReply(100000);
+  st.reset();
+  st.addSent();
+  st.addReply(2000);
+  TEST_ASSERT_EQUAL(20, st.minTenths());
+  TEST_ASSERT_EQUAL(20, st.maxTenths());
+  TEST_ASSERT_EQUAL(20, st.avgTenths());
+}
+
+void test_tenths_rounding_and_format() {
+  TEST_ASSERT_EQUAL(0, usToTenthsMs(0));
+  TEST_ASSERT_EQUAL(0, usToTenthsMs(49));
+  TEST_ASSERT_EQUAL(1, usToTenthsMs(50));
+  TEST_ASSERT_EQUAL(84, usToTenthsMs(8449));
+  TEST_ASSERT_EQUAL(85, usToTenthsMs(8450));
+  TEST_ASSERT_EQUAL(42949673, usToTenthsMs(0xFFFFFFFF));  // без переполнения
+  char buf[16];
+  TEST_ASSERT_EQUAL(3, formatTenths(84, buf, sizeof(buf)));
+  TEST_ASSERT_EQUAL_STRING("8.4", buf);
+  formatTenths(0, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("0.0", buf);
+  formatTenths(10, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("1.0", buf);
+  formatTenths(12345, buf, sizeof(buf));
+  TEST_ASSERT_EQUAL_STRING("1234.5", buf);
+  TEST_ASSERT_EQUAL(0, formatTenths(12345, buf, 4));  // мало места
+  TEST_ASSERT_EQUAL_STRING("", buf);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_line_basic_and_crlf);
@@ -170,5 +271,12 @@ int main(int, char**) {
   RUN_TEST(test_subnet_other_masks);
   RUN_TEST(test_ip_from_bytes);
   RUN_TEST(test_bitmap);
+  RUN_TEST(test_parse_ipv4_valid);
+  RUN_TEST(test_parse_ipv4_invalid);
+  RUN_TEST(test_ping_stats_replies);
+  RUN_TEST(test_ping_stats_no_replies);
+  RUN_TEST(test_ping_stats_loss_rounding_and_empty);
+  RUN_TEST(test_ping_stats_reset_clears_minmax);
+  RUN_TEST(test_tenths_rounding_and_format);
   return UNITY_END();
 }

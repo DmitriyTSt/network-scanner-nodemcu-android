@@ -10,10 +10,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.ScannerApp
+import ru.dmitriyt.nodemcunetscanner.data.NetworkSummary
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 import ru.dmitriyt.nodemcunetscanner.session.WifiScanStatus
 import ru.dmitriyt.nodemcunetscanner.wifi.WifiProfile
 
+/** Состояние уровня приложения: сеанс с платой, профили Wi-Fi и список сетей с историей. */
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ScannerApp
 
@@ -21,6 +23,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val profiles: StateFlow<List<WifiProfile>> =
         app.profiles.profiles.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val history: StateFlow<List<NetworkSummary>> =
+        app.history.summaries.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _profileError = MutableStateFlow(false)
     val profileError: StateFlow<Boolean> = _profileError.asStateFlow()
@@ -56,7 +61,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.profiles.delete(profile.id) }
     }
 
-    fun startScan(): Boolean = app.session.startScan()
+    /** Запускает скан текущей сети и открывает её экран. */
+    fun startScan(open: (networkId: Long) -> Unit) {
+        val wifi = session.value.wifi ?: return
+        viewModelScope.launch {
+            val networkId = app.history.ensureNetwork(wifi.ssid, wifi.subnet)
+            if (app.session.startScan()) open(networkId)
+        }
+    }
+
+    /** Экран сети последнего скана этого запуска (или текущей сети платы). */
+    fun openCurrent(open: (networkId: Long) -> Unit) {
+        val s = session.value
+        val ssid = s.scan?.ssid ?: s.wifi?.ssid ?: return
+        val subnet = s.scan?.subnet ?: s.wifi?.subnet ?: return
+        viewModelScope.launch { open(app.history.ensureNetwork(ssid, subnet)) }
+    }
 
     fun scanWifi() {
         app.session.scanWifi()

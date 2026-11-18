@@ -1,5 +1,7 @@
 package ru.dmitriyt.nodemcunetscanner.session
 
+import ru.dmitriyt.nodemcunetscanner.data.subnetOf
+
 /** Фаза сеанса (docs/architecture.md, раздел 5). */
 enum class Phase {
     NO_USB,
@@ -9,6 +11,7 @@ enum class Phase {
     WIFI_CONNECTING,
     READY,
     SCANNING,
+    PINGING,
 }
 
 /** Проблема на уровне USB/связи с платой — отображается отдельно от ошибок Wi-Fi. */
@@ -30,9 +33,11 @@ data class BoardInfo(
     val capabilities: Set<String> = emptySet(),
 ) {
     val canScanWifi: Boolean get() = CAP_WIFI_SCAN in capabilities
+    val canPing: Boolean get() = CAP_PING in capabilities
 
     companion object {
         const val CAP_WIFI_SCAN = "wifi_scan"
+        const val CAP_PING = "ping"
     }
 }
 
@@ -64,6 +69,9 @@ data class WifiInfo(
     val bssid: String?,
     val boardMac: String?,
 ) {
+    /** Подсеть платы, `192.168.1.0/24`: вместе с SSID определяет сеть для истории. */
+    val subnet: String get() = subnetOf(ip, mask) ?: ip
+
     /** Число адресов узлов в подсети (без network/broadcast). */
     val hostCount: Long
         get() {
@@ -87,6 +95,9 @@ data class ScannedDevice(
 
 data class ScanState(
     val requestId: String,
+    /** Сеть, в которой идёт скан (SSID + подсеть). */
+    val ssid: String,
+    val subnet: String,
     val status: ScanStatus,
     val stage: String?,
     val completed: Int?,
@@ -102,6 +113,33 @@ data class ScanState(
     val partial: Boolean get() = status == ScanStatus.CANCELLED || status == ScanStatus.FAILED
 }
 
+enum class PingStatus { RUNNING, DONE, CANCELLED, FAILED }
+
+/** Ответ на один пакет: [rttMs] = null — таймаут. */
+data class PingSample(val seq: Int, val rttMs: Double?)
+
+data class PingSummary(
+    val sent: Int,
+    val received: Int,
+    val lossPercent: Int,
+    /** RTT нет, если не пришло ни одного ответа. */
+    val rttMinMs: Double?,
+    val rttAvgMs: Double?,
+    val rttMaxMs: Double?,
+)
+
+data class PingState(
+    val requestId: String,
+    val ip: String,
+    val status: PingStatus,
+    val count: Int,
+    val samples: List<PingSample> = emptyList(),
+    val summary: PingSummary? = null,
+    val cancelRequested: Boolean = false,
+    val failureCode: String? = null,
+    val failureMessage: String? = null,
+)
+
 data class SessionState(
     val phase: Phase = Phase.NO_USB,
     val usbProblem: UsbProblem? = null,
@@ -111,4 +149,5 @@ data class SessionState(
     val connectingSsid: String? = null,
     val scan: ScanState? = null,
     val wifiScan: WifiScanState? = null,
+    val ping: PingState? = null,
 )

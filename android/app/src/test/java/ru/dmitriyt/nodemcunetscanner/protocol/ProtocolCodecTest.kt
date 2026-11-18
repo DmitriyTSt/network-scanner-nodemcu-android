@@ -12,6 +12,14 @@ class ProtocolCodecTest {
     private fun event(line: String): BoardEvent = (ProtocolCodec.decode(line) as Decoded.Event).event
 
     @Test
+    fun `decodes ping_sample`() {
+        val reply = event("""{"v":1,"type":"event","name":"ping_sample","id":"c-20","data":{"seq":1,"status":"reply","rtt_ms":8.4}}""")
+        assertEquals(BoardEvent.PingSample("c-20", 1, "reply", 8.4), reply)
+        val timeout = event("""{"v":1,"type":"event","name":"ping_sample","id":"c-20","data":{"seq":2,"status":"timeout"}}""")
+        assertEquals(BoardEvent.PingSample("c-20", 2, "timeout", null), timeout)
+    }
+
+    @Test
     fun `encodes command envelope`() {
         val line = ProtocolCodec.encodeCommand("scan_start", "c-1-000003", buildJsonObject { put("mode", "quick") })
         assertEquals("""{"v":1,"type":"cmd","name":"scan_start","id":"c-1-000003","data":{"mode":"quick"}}""", line)

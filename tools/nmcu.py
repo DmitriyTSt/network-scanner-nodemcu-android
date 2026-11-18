@@ -5,13 +5,16 @@
   tools/.venv/bin/python tools/nmcu.py hello
   tools/.venv/bin/python tools/nmcu.py status
   tools/.venv/bin/python tools/nmcu.py scan --cancel-after 2
+  tools/.venv/bin/python tools/nmcu.py ping 192.168.1.1 --count 4 --cancel-after 2
   tools/.venv/bin/python tools/nmcu.py raw '{"v":1,"type":"cmd","name":"x","id":"c-1","data":{}}'
   tools/.venv/bin/python tools/nmcu.py session --fifo /tmp/nmcu.fifo --log /tmp/nmcu.log
 
 session спрашивает SSID и пароль в терминале (пароль — через getpass, не
 отображается и не пишется в лог), подключает плату к Wi-Fi и затем выполняет
-команды, построчно записываемые в FIFO: hello | status | scan | wifiscan | cancel |
-wifi (повторить подключение) | raw <json> | quit.
+команды, построчно записываемые в FIFO: hello | status | scan [N] [ping=<ip>] |
+wifiscan [cancel] | ping <ip> [--count N] [--interval-ms MS] [--timeout-ms MS]
+[--cancel-after K] | wifi (повторить подключение) | raw <json> | quit.
+scan ping=<ip> во время скана отправляет ping_start (ожидается BUSY).
 """
 
 import argparse
@@ -19,6 +22,7 @@ import getpass
 import glob
 import json
 import os
+import shlex
 import sys
 import threading
 import time
@@ -135,15 +139,19 @@ class Board:
         return None
 
 
-def run_scan(board, cancel_after=None):
+def run_scan(board, cancel_after=None, ping_ip=None):
     devices = {}
-    state = {"cancel_sent": False}
+    state = {"cancel_sent": False, "ping_sent": False}
     cid = board.next_id()
 
     def on_event(ev):
         if ev.get("id") != cid:
             return
         d = ev.get("data", {})
+        if ping_ip and not state["ping_sent"] and ev.get("name") == "progress":
+            # Проверка BUSY: вторая длительная операция во время скана.
+            state["ping_sent"] = True
+            board.send("ping_start", {"ip": ping_ip, "count": 4, "interval_ms": 1000, "timeout_ms": 1000})
         if ev.get("name") == "device_found":
             devices[d.get("ip")] = {"mac": d.get("mac"), "source": d.get("source"), "rtt": None}
             if cancel_after is not None and len(devices) >= cancel_after and not state["cancel_sent"]:
@@ -187,6 +195,40 @@ def run_wifi_scan(board, cancel=False):
     return end, networks
 
 
+def run_ping(board, ip, count=4, interval_ms=1000, timeout_ms=1000, cancel_after=None):
+    """ping_start; cancel_after — отправить cancel после K выборок."""
+    samples = []
+    cid = board.next_id()
+
+    def on_event(ev):
+        if ev.get("id") == cid and ev.get("name") == "ping_sample":
+            samples.append(ev.get("data", {}))
+            if cancel_after is not None and len(samples) == cancel_after:
+                board.send("cancel", {"target_id": cid})
+
+    started = time.time()
+    board.send("ping_start", {"ip": ip, "count": count, "interval_ms": interval_ms, "timeout_ms": timeout_ms},
+               cmd_id=cid)
+    end = board.wait_terminal(cid, 6.0, on_event)
+    elapsed = time.time() - started
+    name = end.get("name") if end else "TIMEOUT"
+    print("\n== ping %s: %s, %d samples, %.1fs" % (ip, name, len(samples), elapsed))
+    for smp in samples:
+        rtt = "" if smp.get("rtt_ms") is None else "%s ms" % smp.get("rtt_ms")
+        print("  seq=%-3s %-7s %s" % (smp.get("seq"), smp.get("status"), rtt))
+    if end:
+        print("  %s" % json.dumps(end.get("data", {}), ensure_ascii=False))
+    return end, samples
+
+
+def add_ping_args(p):
+    p.add_argument("ip")
+    p.add_argument("--count", type=int, default=4)
+    p.add_argument("--interval-ms", type=int, default=1000)
+    p.add_argument("--timeout-ms", type=int, default=1000)
+    p.add_argument("--cancel-after", type=int, help="отправить cancel после K выборок")
+
+
 def wifi_connect(board, ssid=None):
     ssid = ssid or input("SSID: ")
     password = getpass.getpass("Пароль Wi-Fi (не отображается): ")
@@ -201,8 +243,9 @@ def session(board, fifo_path):
     wifi_connect(board)
     if not os.path.exists(fifo_path):
         os.mkfifo(fifo_path)
-    print("\nОжидаю команды в %s (hello|status|scan|cancel|wifi|raw <json>|quit)" % fifo_path, flush=True)
-    active = {"scan": None}
+    print("\nОжидаю команды в %s (hello|status|scan|wifiscan|ping|wifi|raw <json>|quit)" % fifo_path, flush=True)
+    ping_parser = argparse.ArgumentParser(prog="ping", add_help=False)
+    add_ping_args(ping_parser)
 
     while True:
         with open(fifo_path, "r", encoding="utf-8") as fifo:
@@ -221,16 +264,28 @@ def session(board, fifo_path):
                 elif cmd == "wifi":
                     wifi_connect(board)
                 elif cmd.startswith("scan"):
-                    parts = cmd.split()
-                    cancel_after = int(parts[1]) if len(parts) > 1 else None
-                    run_scan(board, cancel_after)
+                    cancel_after = None
+                    ping_ip = None
+                    for part in cmd.split()[1:]:
+                        if part.startswith("ping="):
+                            ping_ip = part[5:]
+                        else:
+                            cancel_after = int(part)
+                    run_scan(board, cancel_after, ping_ip)
+                elif cmd.startswith("ping "):
+                    try:
+                        a = ping_parser.parse_args(shlex.split(cmd)[1:])
+                    except SystemExit:
+                        print("?? ping <ip> [--count N] [--interval-ms MS] [--timeout-ms MS] [--cancel-after K]",
+                              flush=True)
+                        continue
+                    run_ping(board, a.ip, a.count, a.interval_ms, a.timeout_ms, a.cancel_after)
                 elif cmd.startswith("raw "):
                     board.send_raw(cmd[4:])
                     while board.read_event(1.0) is not None:
                         pass
                 else:
                     print("?? неизвестная команда: %s" % cmd, flush=True)
-                _ = active
 
 
 def main():
@@ -244,6 +299,9 @@ def main():
     wp.add_argument("--cancel", action="store_true", help="отменить после первой сети")
     sp = sub.add_parser("scan")
     sp.add_argument("--cancel-after", type=int, help="отправить cancel после N найденных устройств")
+    sp.add_argument("--ping-during", metavar="IP", help="отправить ping_start во время скана (ожидается BUSY)")
+    pp = sub.add_parser("ping")
+    add_ping_args(pp)
     rp = sub.add_parser("raw")
     rp.add_argument("line")
     rp.add_argument("--wait", type=float, default=2.0)
@@ -267,7 +325,10 @@ def main():
         run_wifi_scan(board, args.cancel)
     elif args.cmd == "scan":
         board.hello()
-        run_scan(board, args.cancel_after)
+        run_scan(board, args.cancel_after, args.ping_during)
+    elif args.cmd == "ping":
+        board.hello()
+        run_ping(board, args.ip, args.count, args.interval_ms, args.timeout_ms, args.cancel_after)
     elif args.cmd == "raw":
         board.send_raw(args.line)
         while board.read_event(args.wait) is not None:

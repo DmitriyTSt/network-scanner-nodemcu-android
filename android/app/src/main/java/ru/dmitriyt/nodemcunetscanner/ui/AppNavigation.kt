@@ -12,99 +12,151 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import kotlinx.serialization.Serializable
 import ru.dmitriyt.nodemcunetscanner.R
+import ru.dmitriyt.nodemcunetscanner.ScannerApp
 import ru.dmitriyt.nodemcunetscanner.session.ScanStatus
 
-enum class Screen { HOME, NETWORKS, SCAN }
+@Serializable
+object HomeRoute
 
-/** Три экрана без отдельной навигационной библиотеки: главный, выбор сети, сканирование. */
+@Serializable
+object NetworksRoute
+
+@Serializable
+data class NetworkRoute(val networkId: Long)
+
+@Serializable
+data class DeviceRoute(val deviceId: Long)
+
+/** Главный экран, выбор Wi-Fi, экран сети (история и скан) и карточка устройства. */
 @Composable
 fun AppNavigation(vm: MainViewModel = viewModel()) {
     val state by vm.session.collectAsStateWithLifecycle()
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val profileError by vm.profileError.collectAsStateWithLifecycle()
+    val history by vm.history.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
-    var confirmStop by remember { mutableStateOf(false) }
+    val app = context.applicationContext as ScannerApp
+    val nav = rememberNavController()
 
-    val scanRunning = state.scan?.status == ScanStatus.RUNNING
-    val goBack: () -> Unit = {
-        when (screen) {
-            Screen.SCAN -> if (scanRunning) confirmStop = true else screen = Screen.HOME
-            Screen.NETWORKS -> {
-                vm.stopWifiScan()
-                screen = Screen.HOME
-            }
-            Screen.HOME -> Unit
+    NavHost(navController = nav, startDestination = HomeRoute) {
+        composable<HomeRoute> {
+            HomeScreen(
+                state = state,
+                profileError = profileError,
+                history = history,
+                onGrantUsb = vm::requestUsbPermission,
+                onRetryHandshake = vm::retryHandshake,
+                onOpenAppSettings = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                },
+                onOpenNetworks = { nav.navigate(NetworksRoute) },
+                onStartScan = { vm.startScan { nav.navigate(NetworkRoute(it)) } },
+                onOpenResults = { vm.openCurrent { nav.navigate(NetworkRoute(it)) } },
+                onOpenNetwork = { nav.navigate(NetworkRoute(it)) },
+            )
         }
-    }
-    BackHandler(enabled = screen != Screen.HOME, onBack = goBack)
 
-    // Без handshake выбирать сеть нечем — возвращаемся на главный экран.
-    LaunchedEffect(state.board == null) {
-        if (state.board == null && screen == Screen.NETWORKS) screen = Screen.HOME
-    }
+        composable<NetworksRoute> {
+            val back: () -> Unit = {
+                vm.stopWifiScan()
+                nav.popBackStack()
+            }
+            BackHandler(onBack = back)
+            // Без handshake выбирать сеть нечем — возвращаемся на главный экран.
+            LaunchedEffect(state.board == null) { if (state.board == null) nav.popBackStack(HomeRoute, inclusive = false) }
+            NetworksScreen(
+                state = state,
+                profiles = profiles,
+                onBack = back,
+                onRefresh = vm::scanWifi,
+                onConnectProfile = {
+                    vm.connect(it)
+                    nav.popBackStack()
+                },
+                onDeleteProfile = vm::deleteProfile,
+                onConnectNew = { ssid, password ->
+                    vm.addAndConnect(ssid, password)
+                    nav.popBackStack()
+                },
+            )
+        }
 
-    when (screen) {
-        Screen.HOME -> HomeScreen(
-            state = state,
-            profileError = profileError,
-            onGrantUsb = vm::requestUsbPermission,
-            onRetryHandshake = vm::retryHandshake,
-            onOpenAppSettings = {
-                context.startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        composable<NetworkRoute> { entry ->
+            val route = entry.toRoute<NetworkRoute>()
+            val nvm: NetworkViewModel = viewModel { NetworkViewModel(app, route.networkId) }
+            val snapshot by nvm.snapshot.collectAsStateWithLifecycle()
+            val boardVendor by nvm.boardVendor.collectAsStateWithLifecycle()
+            var confirmStop by remember { mutableStateOf(false) }
+            val running = state.scanOf(snapshot?.network)?.status == ScanStatus.RUNNING
+            val back: () -> Unit = { if (running) confirmStop = true else nav.popBackStack() }
+            BackHandler(enabled = running) { confirmStop = true }
+
+            NetworkScreen(
+                state = state,
+                snapshot = snapshot,
+                boardVendor = boardVendor,
+                onBack = back,
+                onCancel = vm::cancelOperation,
+                onRescan = { vm.startScan {} },
+                onOpenDevice = { nav.navigate(DeviceRoute(it)) },
+            )
+
+            if (confirmStop) {
+                AlertDialog(
+                    onDismissRequest = { confirmStop = false },
+                    title = { Text(stringResource(R.string.scan_stop_title)) },
+                    text = { Text(stringResource(R.string.scan_stop_text)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmStop = false
+                            vm.cancelOperation()
+                            nav.popBackStack()
+                        }) { Text(stringResource(R.string.action_stop)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmStop = false }) { Text(stringResource(R.string.action_continue_scan)) }
+                    },
                 )
-            },
-            onOpenNetworks = { screen = Screen.NETWORKS },
-            onStartScan = { if (vm.startScan()) screen = Screen.SCAN },
-            onOpenResults = { screen = Screen.SCAN },
-        )
-        Screen.NETWORKS -> NetworksScreen(
-            state = state,
-            profiles = profiles,
-            onBack = goBack,
-            onRefresh = vm::scanWifi,
-            onConnectProfile = {
-                vm.connect(it)
-                screen = Screen.HOME
-            },
-            onDeleteProfile = vm::deleteProfile,
-            onConnectNew = { ssid, password ->
-                vm.addAndConnect(ssid, password)
-                screen = Screen.HOME
-            },
-        )
-        Screen.SCAN -> ScanScreen(
-            state = state,
-            onBack = goBack,
-            onCancel = vm::cancelOperation,
-            onRescan = { vm.startScan() },
-        )
-    }
+            }
+        }
 
-    if (confirmStop) {
-        AlertDialog(
-            onDismissRequest = { confirmStop = false },
-            title = { Text(stringResource(R.string.scan_stop_title)) },
-            text = { Text(stringResource(R.string.scan_stop_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmStop = false
-                    vm.cancelOperation()
-                    screen = Screen.HOME
-                }) { Text(stringResource(R.string.action_stop)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmStop = false }) { Text(stringResource(R.string.action_continue_scan)) }
-            },
-        )
+        composable<DeviceRoute> { entry ->
+            val route = entry.toRoute<DeviceRoute>()
+            val dvm: DeviceViewModel = viewModel { DeviceViewModel(app, route.deviceId) }
+            val ui by dvm.ui.collectAsStateWithLifecycle()
+            DeviceScreen(
+                state = state,
+                ui = ui,
+                onBack = { nav.popBackStack() },
+                onSave = dvm::save,
+                onPing = dvm::startPing,
+                onCancelPing = dvm::cancelPing,
+                loadCandidates = dvm::mergeCandidates,
+                onMerge = { other ->
+                    dvm.merge(other) { survivor ->
+                        // Если выжила другая запись, открываем её вместо удалённой.
+                        if (survivor != route.deviceId) {
+                            nav.navigate(DeviceRoute(survivor)) {
+                                popUpTo<DeviceRoute> { inclusive = true }
+                            }
+                        }
+                    }
+                },
+            )
+        }
     }
 }
