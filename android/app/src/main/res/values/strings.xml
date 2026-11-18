@@ -64,12 +64,7 @@
     <string name="action_back">Назад</string>
 
     <!-- Сканирование -->
-    <string name="scan_title">Устройства сети</string>
     <string name="action_scan_network">Сканировать сеть</string>
-    <string name="action_open_results">Открыть результаты</string>
-    <string name="scan_last_result">Последний результат: %1$d уст.</string>
-    <string name="scan_last_result_partial">Последний результат: %1$d уст. (неполный)</string>
-    <string name="scan_needs_wifi">Для нового сканирования подключите плату к Wi-Fi.</string>
     <string name="scan_screen_title">Сканирование сети</string>
     <string name="scan_stop_title">Остановить сканирование?</string>
     <string name="scan_stop_text">Найденные устройства останутся как неполный результат.</string>
@@ -112,7 +107,7 @@
 
     <!-- Устройство -->
     <string name="device_new">new</string>
-    <string name="device_random">random</string>
+    <string name="device_random">(r)</string>
     <string name="device_unknown_name">Неизвестное устройство</string>
     <string name="field_ip">IP</string>
     <string name="field_mac">MAC</string>
@@ -157,8 +152,7 @@
     <string name="ping_busy">Плата занята другой операцией.</string>
     <string name="ping_reply">#%1$d: %2$.1f мс</string>
     <string name="ping_timeout">#%1$d: нет ответа</string>
-    <string name="ping_summary">Отправлено: %1$d, получено: %2$d, потери: %3$d%%</string>
-    <string name="ping_rtt">RTT мин / сред / макс: %1$.1f / %2$.1f / %3$.1f мс</string>
+    <string name="ping_summary">Ответов: %1$d/%2$d · потери: %3$d%%</string>
     <string name="ping_cancelled">Ping отменён.</string>
     <string name="ping_failed">Ping прерван: %1$s</string>
 

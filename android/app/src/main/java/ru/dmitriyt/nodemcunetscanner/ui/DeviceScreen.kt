@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -132,7 +133,7 @@ fun DeviceScreen(
             if (ui.oldMacs.isNotEmpty()) {
                 item(key = "macs") {
                     SectionCard(title = stringResource(R.string.macs_title)) {
-                        ui.oldMacs.forEach { Text(it, fontFamily = FontFamily.Monospace) }
+                        ui.oldMacs.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace) }
                     }
                 }
             }
@@ -224,7 +225,7 @@ private fun InfoCard(item: DeviceItem) {
             KeyValueWide(stringResource(R.string.field_ip), d.currentIp, mono = true)
             KeyValueWide(
                 stringResource(R.string.field_mac),
-                (d.mac ?: stringResource(R.string.device_no_mac)) + if (item.randomMac) " · " + stringResource(R.string.device_random) else "",
+                (d.mac ?: stringResource(R.string.device_no_mac)) + if (item.randomMac) " " + stringResource(R.string.device_random) else "",
                 mono = true,
             )
             KeyValueWide(
@@ -276,26 +277,26 @@ private fun PingCard(state: SessionState, ui: DeviceUi, onPing: () -> Unit, onCa
         Text(stringResource(R.string.ping_params), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (blocker != null) Text(blocker, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Кнопка всегда на одном месте и одной ширины, лоадер — справа от неё.
+            val buttonModifier = Modifier.widthIn(min = 140.dp)
             if (running) {
-                SmallSpinner()
-                OutlinedButton(onClick = onCancel, enabled = !ping.cancelRequested) {
+                OutlinedButton(onClick = onCancel, enabled = !ping.cancelRequested, modifier = buttonModifier) {
                     Text(stringResource(if (ping.cancelRequested) R.string.scan_cancelling else R.string.action_cancel))
                 }
+                SmallSpinner()
             } else {
-                Button(onClick = onPing, enabled = blocker == null) { Text(stringResource(R.string.action_ping)) }
+                Button(onClick = onPing, enabled = blocker == null, modifier = buttonModifier) { Text(stringResource(R.string.action_ping)) }
             }
         }
         if (ping != null) {
             ping.samples.forEach { s ->
                 Text(
                     if (s.rttMs != null) stringResource(R.string.ping_reply, s.seq, s.rttMs) else stringResource(R.string.ping_timeout, s.seq),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
             }
             ping.summary?.let { sum ->
-                Text(stringResource(R.string.ping_summary, sum.sent, sum.received, sum.lossPercent), fontWeight = FontWeight.Medium)
-                if (sum.rttMinMs != null && sum.rttAvgMs != null && sum.rttMaxMs != null) {
-                    Text(stringResource(R.string.ping_rtt, sum.rttMinMs, sum.rttAvgMs, sum.rttMaxMs))
-                }
+                Text(stringResource(R.string.ping_summary, sum.received, sum.sent, sum.lossPercent), fontWeight = FontWeight.Medium)
             }
             when (ping.status) {
                 PingStatus.CANCELLED -> Text(stringResource(R.string.ping_cancelled))
@@ -312,8 +313,9 @@ private fun PingCard(state: SessionState, ui: DeviceUi, onPing: () -> Unit, onCa
 @Composable
 private fun KeyValueWide(key: String, value: String, mono: Boolean = false) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(key, modifier = Modifier.weight(0.46f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, modifier = Modifier.weight(0.54f), fontFamily = if (mono) FontFamily.Monospace else null)
+        val style = MaterialTheme.typography.bodyMedium
+        Text(key, modifier = Modifier.weight(0.4f), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, modifier = Modifier.weight(0.6f), style = style, fontFamily = if (mono) FontFamily.Monospace else null)
     }
 }
 

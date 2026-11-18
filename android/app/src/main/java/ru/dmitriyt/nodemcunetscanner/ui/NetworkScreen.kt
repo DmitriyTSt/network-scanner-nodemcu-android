@@ -1,6 +1,5 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -316,14 +315,11 @@ private fun DeviceListRow(
     highlight: Boolean,
     onClick: (() -> Unit)?,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-    ) {
+    val colors = CardDefaults.cardColors(
+        containerColor = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+    )
+    // Card(onClick) клипует рипл формой карточки (Modifier.clickable рисовал бы прямоугольный).
+    val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -333,6 +329,7 @@ private fun DeviceListRow(
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(12.dp))
+            // Обе колонки — всегда две строки: отсутствующая остаётся пустой, остальные не сдвигаются.
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(ip, fontWeight = FontWeight.SemiBold)
@@ -340,28 +337,35 @@ private fun DeviceListRow(
                 }
                 val macText = mac ?: stringResource(R.string.device_no_mac)
                 Text(
-                    if (random) macText + " · " + stringResource(R.string.device_random) else macText,
+                    if (random) macText + " " + stringResource(R.string.device_random) else macText,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                if (!name.isNullOrBlank()) {
-                    Text(name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
-                }
-                if (vendor != null) {
-                    Text(
-                        vendor,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End,
-                    )
-                }
+                Text(
+                    name?.takeIf { it.isNotBlank() } ?: "",
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                )
+                Text(
+                    vendor ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                )
             }
         }
+    }
+    if (onClick != null) {
+        Card(onClick = onClick, colors = colors, modifier = Modifier.fillMaxWidth()) { content() }
+    } else {
+        Card(colors = colors, modifier = Modifier.fillMaxWidth()) { content() }
     }
 }
 

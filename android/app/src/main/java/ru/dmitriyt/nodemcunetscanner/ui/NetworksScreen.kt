@@ -1,6 +1,5 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -199,9 +198,16 @@ private fun SavedRow(profile: WifiProfile, enabled: Boolean, onConnect: () -> Un
 
 @Composable
 private fun VisibleRow(net: VisibleNetwork, saved: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    // Card(onClick) клипует рипл формой карточки; в неактивном состоянии вид прежний.
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick),
+        onClick = onClick,
+        enabled = enabled,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            disabledContentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

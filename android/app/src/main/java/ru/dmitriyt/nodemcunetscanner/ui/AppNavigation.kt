@@ -65,7 +65,6 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                 },
                 onOpenNetworks = { nav.navigate(NetworksRoute) },
                 onStartScan = { vm.startScan { nav.navigate(NetworkRoute(it)) } },
-                onOpenResults = { vm.openCurrent { nav.navigate(NetworkRoute(it)) } },
                 onOpenNetwork = { nav.navigate(NetworkRoute(it)) },
             )
         }

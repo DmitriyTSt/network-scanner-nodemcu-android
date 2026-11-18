@@ -70,14 +70,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Экран сети последнего скана этого запуска (или текущей сети платы). */
-    fun openCurrent(open: (networkId: Long) -> Unit) {
-        val s = session.value
-        val ssid = s.scan?.ssid ?: s.wifi?.ssid ?: return
-        val subnet = s.scan?.subnet ?: s.wifi?.subnet ?: return
-        viewModelScope.launch { open(app.history.ensureNetwork(ssid, subnet)) }
-    }
-
     fun scanWifi() {
         app.session.scanWifi()
     }

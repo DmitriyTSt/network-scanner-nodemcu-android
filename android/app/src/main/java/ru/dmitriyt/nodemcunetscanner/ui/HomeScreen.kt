@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -30,8 +32,6 @@ import androidx.compose.ui.unit.dp
 import ru.dmitriyt.nodemcunetscanner.R
 import ru.dmitriyt.nodemcunetscanner.data.NetworkSummary
 import ru.dmitriyt.nodemcunetscanner.session.Phase
-import ru.dmitriyt.nodemcunetscanner.session.ScanState
-import ru.dmitriyt.nodemcunetscanner.session.ScanStatus
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 import ru.dmitriyt.nodemcunetscanner.session.UsbProblem
 import ru.dmitriyt.nodemcunetscanner.session.WifiInfo
@@ -49,7 +49,6 @@ fun HomeScreen(
     onOpenAppSettings: () -> Unit,
     onOpenNetworks: () -> Unit,
     onStartScan: () -> Unit,
-    onOpenResults: () -> Unit,
     onOpenNetwork: (Long) -> Unit,
 ) {
     var confirmLargeScan by remember { mutableStateOf(false) }
@@ -71,10 +70,7 @@ fun HomeScreen(
         ) {
             item(key = "board") { BoardCard(state, onGrantUsb, onRetryHandshake, onOpenAppSettings) }
             if (state.board != null) {
-                item(key = "wifi") { WifiCard(state, profileError, onOpenNetworks) }
-            }
-            if (state.wifi != null || state.scan != null) {
-                item(key = "scan") { ScanEntryCard(state, startScan, onOpenResults) }
+                item(key = "wifi") { WifiCard(state, profileError, onOpenNetworks, startScan) }
             }
             if (history.isNotEmpty()) {
                 item(key = "history") { HistoryCard(history, onOpenNetwork) }
@@ -137,7 +133,7 @@ private fun BoardCard(state: SessionState, onGrant: () -> Unit, onRetry: () -> U
 }
 
 @Composable
-private fun WifiCard(state: SessionState, profileError: Boolean, onOpenNetworks: () -> Unit) {
+private fun WifiCard(state: SessionState, profileError: Boolean, onOpenNetworks: () -> Unit, onStartScan: () -> Unit) {
     SectionCard(title = stringResource(R.string.wifi_title)) {
         val wifi = state.wifi
         when {
@@ -152,6 +148,7 @@ private fun WifiCard(state: SessionState, profileError: Boolean, onOpenNetworks:
             Button(onClick = onOpenNetworks, enabled = canChoose) { Text(stringResource(R.string.action_choose_network)) }
         } else {
             OutlinedButton(onClick = onOpenNetworks, enabled = canChoose) { Text(stringResource(R.string.action_change_network)) }
+            Button(onClick = onStartScan, enabled = state.phase == Phase.READY) { Text(stringResource(R.string.action_scan_network)) }
         }
     }
 }
@@ -166,58 +163,36 @@ private fun WifiDetails(wifi: WifiInfo) {
     wifi.rssi?.let { KeyValue(stringResource(R.string.wifi_rssi), stringResource(R.string.wifi_rssi_value, it)) }
 }
 
-@Composable
-private fun ScanEntryCard(state: SessionState, onStartScan: () -> Unit, onOpenResults: () -> Unit) {
-    SectionCard(title = stringResource(R.string.scan_title)) {
-        val scan = state.scan
-        if (scan != null) Text(lastResultText(scan), fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onStartScan, enabled = state.phase == Phase.READY) {
-                Text(stringResource(R.string.action_scan_network))
-            }
-            if (scan != null) {
-                OutlinedButton(onClick = onOpenResults) { Text(stringResource(R.string.action_open_results)) }
-            }
-        }
-        if (state.wifi == null && scan != null) {
-            Text(stringResource(R.string.scan_needs_wifi), style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun lastResultText(scan: ScanState): String {
-    val count = scan.devices.size
-    return when (scan.status) {
-        ScanStatus.RUNNING -> stringResource(R.string.scan_running)
-        ScanStatus.DONE -> stringResource(R.string.scan_last_result, count)
-        ScanStatus.CANCELLED, ScanStatus.FAILED -> stringResource(R.string.scan_last_result_partial, count)
-    }
-}
-
 /** Сети, у которых есть история сканирований; открываются и без платы. */
 @Composable
 private fun HistoryCard(history: List<NetworkSummary>, onOpen: (Long) -> Unit) {
-    SectionCard(title = stringResource(R.string.history_title)) {
-        history.forEach { n ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpen(n.id) }
-                    .padding(vertical = 6.dp),
-            ) {
-                Text(n.ssid, fontWeight = FontWeight.Medium)
-                val time = n.lastScanAt?.let { formatTime(it) } ?: ""
-                Text(
-                    stringResource(
-                        if (n.lastScanStatus?.partial == true) R.string.history_row_partial else R.string.history_row,
-                        n.subnet,
-                        n.deviceCount,
-                        time,
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    // Строки — на всю ширину карточки: тап и рипл до её краёв (углы обрезает форма Card).
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.history_title), style = MaterialTheme.typography.titleMedium)
+                HorizontalDivider()
+            }
+            history.forEach { n ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(n.id) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Text(n.ssid, fontWeight = FontWeight.Medium)
+                    val time = n.lastScanAt?.let { formatTime(it) } ?: ""
+                    Text(
+                        stringResource(
+                            if (n.lastScanStatus?.partial == true) R.string.history_row_partial else R.string.history_row,
+                            n.subnet,
+                            n.deviceCount,
+                            time,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
