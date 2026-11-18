@@ -1,1 +1,20 @@
 .idea
+
+# macOS
+.DS_Store
+
+# NodeMCU / PlatformIO
+nodemcu/.pio/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+*.apk
+
+# Host tools
+tools/.venv/
+__pycache__/

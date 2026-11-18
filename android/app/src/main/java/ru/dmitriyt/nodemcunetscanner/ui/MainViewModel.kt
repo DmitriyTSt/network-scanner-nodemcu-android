@@ -1,0 +1,61 @@
+package ru.dmitriyt.nodemcunetscanner.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import ru.dmitriyt.nodemcunetscanner.ScannerApp
+import ru.dmitriyt.nodemcunetscanner.session.SessionState
+import ru.dmitriyt.nodemcunetscanner.wifi.WifiProfile
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as ScannerApp
+
+    val session: StateFlow<SessionState> = app.session.state
+
+    val profiles: StateFlow<List<WifiProfile>> =
+        app.profiles.profiles.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _profileError = MutableStateFlow(false)
+    val profileError: StateFlow<Boolean> = _profileError.asStateFlow()
+
+    fun requestUsbPermission() = app.connector.requestPermissionAgain()
+
+    fun retryHandshake() = app.session.retryHandshake()
+
+    fun addAndConnect(ssid: String, password: String) {
+        viewModelScope.launch {
+            val profile = app.profiles.add(ssid, password)
+            connect(profile)
+        }
+    }
+
+    fun connect(profile: WifiProfile) {
+        viewModelScope.launch {
+            val password = try {
+                app.profiles.password(profile.id)
+            } catch (e: Exception) {
+                null
+            }
+            if (password == null) {
+                _profileError.value = true
+                return@launch
+            }
+            _profileError.value = false
+            app.session.connectWifi(profile.ssid, password)
+        }
+    }
+
+    fun deleteProfile(profile: WifiProfile) {
+        viewModelScope.launch { app.profiles.delete(profile.id) }
+    }
+
+    fun startScan() = app.session.startScan()
+
+    fun cancelOperation() = app.session.cancelOperation()
+}

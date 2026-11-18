@@ -1,0 +1,340 @@
+package ru.dmitriyt.nodemcunetscanner.session
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BoardSessionTest {
+
+    private class FakeLink : BoardLink {
+        private val incoming = Channel<LinkFrame>(Channel.UNLIMITED)
+        override val frames: Flow<LinkFrame> = incoming.receiveAsFlow()
+        val sent = mutableListOf<JsonObject>()
+        var closed = false
+        var respond: FakeLink.(name: String, id: String, data: JsonObject) -> Unit = { _, _, _ -> }
+
+        override suspend fun send(line: String) {
+            val obj = Json.parseToJsonElement(line).jsonObject
+            sent += obj
+            respond(obj.str("name"), obj.str("id"), obj["data"]!!.jsonObject)
+        }
+
+        override fun close() {
+            closed = true
+            incoming.close()
+        }
+
+        fun emit(name: String, id: String?, data: String = "{}") {
+            val idPart = if (id != null) ""","id":"$id"""" else ""
+            incoming.trySend(LinkFrame.Line("""{"v":1,"type":"event","name":"$name"$idPart,"data":$data}"""))
+        }
+
+        fun noise(text: String) = incoming.trySend(LinkFrame.Line(text))
+
+        fun lastId(name: String): String = sent.last { it.str("name") == name }.str("id")
+
+        private fun JsonObject.str(k: String) = this[k]!!.jsonPrimitive.content
+    }
+
+    /** Плата, которая отвечает на hello и wifi_status. */
+    private fun FakeLink.standardBoard(wifiConnected: Boolean = false) {
+        respond = { name, id, _ ->
+            when (name) {
+                "hello" -> emit("result", id, """{"protocol":1,"firmware":"0.1.0","board":"esp8266","ready":true}""")
+                "wifi_status" -> emit(
+                    "result",
+                    id,
+                    if (wifiConnected) WIFI_JSON.replace("\"state\":\"connected\"", "\"connected\":true") else """{"connected":false}""",
+                )
+                "cancel" -> emit("result", id)
+            }
+        }
+    }
+
+    private val logs = mutableListOf<String>()
+
+    private fun TestScope.newSession() = BoardSession(backgroundScope, log = { logs += it })
+
+    @Test
+    fun `handshake leads to wifi selection`() = runTest {
+        val s = newSession()
+        val link = FakeLink().apply { standardBoard() }
+        link.noise("\u0000rl\u0001garbage")
+        s.attach(link)
+        runCurrent()
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, s.state.value.phase)
+        assertEquals("0.1.0", s.state.value.board?.firmware)
+        assertNull(s.state.value.usbProblem)
+    }
+
+    @Test
+    fun `handshake retries then reports no response`() = runTest {
+        val s = newSession()
+        val link = FakeLink()
+        s.attach(link)
+        runCurrent()
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(2, link.sent.count { it["name"].toString() == "\"hello\"" })
+        advanceTimeBy(4_200)
+        runCurrent()
+        assertEquals(3, link.sent.size)
+        assertEquals(UsbProblem.NoResponse, s.state.value.usbProblem)
+        assertEquals(Phase.HANDSHAKE, s.state.value.phase)
+    }
+
+    @Test
+    fun `handshake succeeds on second attempt`() = runTest {
+        val s = newSession()
+        val link = FakeLink()
+        var hellos = 0
+        link.respond = { name, id, _ ->
+            if (name == "hello" && ++hellos == 2) emit("result", id, """{"protocol":1,"firmware":"0.1.0","board":"esp8266"}""")
+            if (name == "wifi_status") emit("result", id, """{"connected":false}""")
+        }
+        s.attach(link)
+        runCurrent()
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, s.state.value.phase)
+    }
+
+    @Test
+    fun `protocol mismatch blocks network commands`() = runTest {
+        val s = newSession()
+        val link = FakeLink()
+        link.respond = { name, id, _ -> if (name == "hello") emit("result", id, """{"protocol":0,"firmware":"0.0.9"}""") }
+        s.attach(link)
+        runCurrent()
+        assertEquals(UsbProblem.ProtocolMismatch("0.0.9"), s.state.value.usbProblem)
+        assertFalse(s.connectWifi("x", "y"))
+    }
+
+    @Test
+    fun `wifi connect success and password never logged`() = runTest {
+        val s = newSession()
+        val link = FakeLink().apply { standardBoard() }
+        s.attach(link)
+        runCurrent()
+        assertTrue(s.connectWifi("HomeWiFi", "secret-pass-42"))
+        runCurrent()
+        assertEquals(Phase.WIFI_CONNECTING, s.state.value.phase)
+        val id = link.lastId("wifi_connect")
+        link.emit("wifi_state", id, """{"state":"connecting"}""")
+        advanceTimeBy(1_900)
+        link.emit("heartbeat", id, """{"state":"running"}""")
+        advanceTimeBy(1_900)
+        link.emit("done", id, WIFI_JSON)
+        runCurrent()
+        val st = s.state.value
+        assertEquals(Phase.READY, st.phase)
+        assertEquals("192.168.1.34", st.wifi?.ip)
+        assertEquals(listOf("192.168.1.1"), st.wifi?.dns)
+        assertEquals(254L, st.wifi?.hostCount)
+        assertTrue(logs.none { it.contains("secret-pass-42") })
+        assertTrue(logs.any { it.contains("\"password\":\"***\"") })
+    }
+
+    @Test
+    fun `wifi auth error is a wifi problem not usb problem`() = runTest {
+        val s = newSession()
+        val link = FakeLink().apply { standardBoard() }
+        s.attach(link)
+        runCurrent()
+        s.connectWifi("HomeWiFi", "wrong")
+        runCurrent()
+        link.emit("error", link.lastId("wifi_connect"), """{"code":"WIFI_AUTH_FAILED","message":"m","retryable":true}""")
+        runCurrent()
+        val st = s.state.value
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, st.phase)
+        assertEquals("WIFI_AUTH_FAILED", st.wifiProblem?.code)
+        assertNull(st.usbProblem)
+    }
+
+    @Test
+    fun `scan streams devices before done`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        assertTrue(s.startScan())
+        runCurrent()
+        val id = link.lastId("scan_start")
+        link.emit("progress", id, """{"stage":"discovery","completed":10,"total":254}""")
+        link.emit("device_found", id, """{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"arp"}""")
+        link.emit("device_found", id, """{"mac":"02:11:22:33:44:66","ip":"192.168.1.5","source":"arp"}""")
+        runCurrent()
+        var st = s.state.value
+        assertEquals(Phase.SCANNING, st.phase)
+        assertEquals(listOf("192.168.1.5", "192.168.1.50"), st.scan!!.devices.map { it.ip })
+        assertEquals(10, st.scan!!.completed)
+        link.emit("device_info", id, """{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"icmp","fields":{"rtt_ms":4.1}}""")
+        link.emit("done", id, """{"devices":2,"completed":true}""")
+        runCurrent()
+        st = s.state.value
+        assertEquals(Phase.READY, st.phase)
+        assertEquals(ScanStatus.DONE, st.scan!!.status)
+        assertEquals(4.1, st.scan!!.devices.last().rttMs!!, 0.001)
+        assertFalse(st.scan!!.partial)
+    }
+
+    @Test
+    fun `cancel keeps partial result and returns to ready`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startScan()
+        runCurrent()
+        val id = link.lastId("scan_start")
+        link.emit("device_found", id, """{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"arp"}""")
+        runCurrent()
+        s.cancelOperation()
+        runCurrent()
+        val cancel = link.sent.last()
+        assertEquals(id, cancel["data"]!!.jsonObject["target_id"]!!.jsonPrimitive.content)
+        assertTrue(s.state.value.scan!!.cancelRequested)
+        link.emit("cancelled", id, """{"checked":42}""")
+        runCurrent()
+        val st = s.state.value
+        assertEquals(Phase.READY, st.phase)
+        assertEquals(ScanStatus.CANCELLED, st.scan!!.status)
+        assertTrue(st.scan!!.partial)
+        assertEquals(1, st.scan!!.devices.size)
+        assertTrue(s.startScan())
+    }
+
+    @Test
+    fun `silence during scan ends with timeout and new handshake`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startScan()
+        runCurrent()
+        val hellosBefore = link.sent.count { it["name"].toString() == "\"hello\"" }
+        advanceTimeBy(6_100)
+        runCurrent()
+        val st = s.state.value
+        assertEquals(ScanStatus.FAILED, st.scan!!.status)
+        assertEquals("USB_TIMEOUT", st.scan!!.failureCode)
+        assertTrue(link.sent.count { it["name"].toString() == "\"hello\"" } > hellosBefore)
+    }
+
+    @Test
+    fun `heartbeat keeps long scan alive`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startScan()
+        runCurrent()
+        val id = link.lastId("scan_start")
+        repeat(10) {
+            advanceTimeBy(2_000)
+            link.emit("heartbeat", id, """{"state":"running"}""")
+            runCurrent()
+        }
+        assertEquals(ScanStatus.RUNNING, s.state.value.scan!!.status)
+    }
+
+    @Test
+    fun `usb detach keeps partial devices and stale ids are ignored after reconnect`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startScan()
+        runCurrent()
+        val oldId = link.lastId("scan_start")
+        link.emit("device_found", oldId, """{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"arp"}""")
+        runCurrent()
+        s.detach()
+        runCurrent()
+        var st = s.state.value
+        assertEquals(Phase.NO_USB, st.phase)
+        assertEquals(UsbProblem.Disconnected, st.usbProblem)
+        assertEquals(ScanStatus.FAILED, st.scan!!.status)
+        assertEquals("USB_DISCONNECTED", st.scan!!.failureCode)
+        assertEquals(1, st.scan!!.devices.size)
+        assertTrue(link.closed)
+
+        val link2 = FakeLink().apply { standardBoard(wifiConnected = true) }
+        s.attach(link2)
+        runCurrent()
+        assertEquals(Phase.READY, s.state.value.phase)
+        link2.emit("device_found", oldId, """{"mac":"02:00:00:00:00:99","ip":"192.168.1.99","source":"arp"}""")
+        runCurrent()
+        st = s.state.value
+        assertEquals(1, st.scan!!.devices.size)
+        assertFalse(link2.sent.first()["id"].toString() == link.sent.first()["id"].toString())
+    }
+
+    @Test
+    fun `board reboot triggers new handshake`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startScan()
+        runCurrent()
+        link.respond = { name, id, _ ->
+            if (name == "hello") emit("result", id, """{"protocol":1,"firmware":"0.1.0","board":"esp8266"}""")
+            if (name == "wifi_status") emit("result", id, """{"connected":false}""")
+        }
+        link.emit("boot", null, """{"firmware":"0.1.0","reset_reason":"Power On"}""")
+        runCurrent()
+        val st = s.state.value
+        assertEquals(ScanStatus.FAILED, st.scan!!.status)
+        assertEquals("BOARD_REBOOTED", st.scan!!.failureCode)
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, st.phase)
+        assertEquals(UsbProblem.BoardRebooted, st.usbProblem)
+    }
+
+    @Test
+    fun `wifi lost during scan`() = runTest {
+        val s = connectedSession()
+        val link = currentLink
+        s.startScan()
+        runCurrent()
+        val id = link.lastId("scan_start")
+        link.emit("wifi_lost", null)
+        link.emit("error", id, """{"code":"WIFI_LOST","message":"lost","retryable":true}""")
+        runCurrent()
+        val st = s.state.value
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, st.phase)
+        assertNull(st.wifi)
+        assertEquals("WIFI_LOST", st.wifiProblem?.code)
+        assertTrue(st.scan!!.partial)
+    }
+
+    @Test
+    fun `scan refused when not ready`() = runTest {
+        val s = newSession()
+        assertFalse(s.startScan())
+        val link = FakeLink().apply { standardBoard() }
+        s.attach(link)
+        runCurrent()
+        assertFalse(s.startScan())
+    }
+
+    private lateinit var currentLink: FakeLink
+
+    private fun TestScope.connectedSession(): BoardSession {
+        val s = newSession()
+        currentLink = FakeLink().apply { standardBoard(wifiConnected = true) }
+        s.attach(currentLink)
+        runCurrent()
+        assertEquals(Phase.READY, s.state.value.phase)
+        return s
+    }
+
+    private companion object {
+        const val WIFI_JSON =
+            """{"state":"connected","ssid":"HomeWiFi","ip":"192.168.1.34","mask":"255.255.255.0",""" +
+                """"gateway":"192.168.1.1","dns":["192.168.1.1"],"rssi":-61,"mac":"60:01:94:00:00:01"}"""
+    }
+}
