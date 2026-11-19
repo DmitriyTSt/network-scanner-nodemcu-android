@@ -24,6 +24,7 @@ import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import ru.dmitriyt.nodemcunetscanner.R
 import ru.dmitriyt.nodemcunetscanner.ScannerApp
+import ru.dmitriyt.nodemcunetscanner.session.ScanMode
 import ru.dmitriyt.nodemcunetscanner.session.ScanStatus
 
 @Serializable
@@ -111,6 +112,7 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                 onBack = back,
                 onCancel = vm::cancelOperation,
                 onRescan = { vm.startScan {} },
+                onFullScan = { vm.startScan(ScanMode.FULL) {} },
                 onOpenDevice = { nav.navigate(DeviceRoute(it)) },
             )
 
@@ -142,6 +144,7 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                 ui = ui,
                 onBack = { nav.popBackStack() },
                 onSave = dvm::save,
+                onUseName = dvm::useName,
                 onPing = dvm::startPing,
                 onCancelPing = dvm::cancelPing,
                 loadCandidates = dvm::mergeCandidates,

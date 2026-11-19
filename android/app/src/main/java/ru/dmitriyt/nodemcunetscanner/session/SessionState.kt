@@ -34,10 +34,14 @@ data class BoardInfo(
 ) {
     val canScanWifi: Boolean get() = CAP_WIFI_SCAN in capabilities
     val canPing: Boolean get() = CAP_PING in capabilities
+    val canFullScan: Boolean get() = CAP_SCAN_FULL in capabilities
+    val canHints: Boolean get() = CAP_SCAN_HINTS in capabilities
 
     companion object {
         const val CAP_WIFI_SCAN = "wifi_scan"
         const val CAP_PING = "ping"
+        const val CAP_SCAN_FULL = "scan_full"
+        const val CAP_SCAN_HINTS = "scan_hints"
     }
 }
 
@@ -86,6 +90,12 @@ data class WifiProblem(val code: String, val message: String)
 
 enum class ScanStatus { RUNNING, DONE, CANCELLED, FAILED }
 
+/** Быстрый режим: ARP, ICMP, reverse DNS. Полный: повторные проходы и все источники имён. */
+enum class ScanMode(val wire: String) { QUICK("quick"), FULL("full") }
+
+/** Известное устройство сети, которое плата дополнительно «будит» в полном режиме. */
+data class ScanHint(val ip: String, val mac: String?)
+
 data class ScannedDevice(
     val ip: String,
     val mac: String?,
@@ -103,6 +113,10 @@ data class ScanState(
     val completed: Int?,
     val total: Int?,
     val devices: List<ScannedDevice>,
+    val mode: ScanMode = ScanMode.QUICK,
+    /** Номер повторного прохода и их число (этап `discovery_retry`). */
+    val pass: Int? = null,
+    val passes: Int? = null,
     val cancelRequested: Boolean = false,
     /** Код причины незавершённости: ошибка платы, USB, тайм-аут. */
     val failureCode: String? = null,

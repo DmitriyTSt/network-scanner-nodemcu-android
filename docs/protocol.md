@@ -89,7 +89,7 @@ Android формирует ID как `c-<номер USB-сеанса>-<номе�
 
 - `protocol` — максимальная поддерживаемая версия.
 - `mac` — необязательный MAC Wi-Fi-интерфейса платы.
-- `capabilities` — необязательный список дополнительных возможностей прошивки (0.2.0: `["wifi_scan"]`; с 0.3.0: `["wifi_scan","ping"]`). Если его нет, Android считает, что возможностей нет, и скрывает соответствующие функции.
+- `capabilities` — необязательный список дополнительных возможностей прошивки (0.2.0: `["wifi_scan"]`; 0.3.0: `["wifi_scan","ping"]`; с 0.4.0: `["wifi_scan","ping","scan_full","rdns","scan_hints"]`). Если его нет, Android считает, что возможностей нет, и скрывает соответствующие функции.
 - Если версии несовместимы, плата отвечает `PROTOCOL_MISMATCH`, если способна разобрать конверт.
 - Android не отправляет сетевые команды до успешного handshake.
 - Повторный `hello` сбрасывает протокольный сеанс. Активная операция не считается восстановленной после reconnect.
@@ -172,9 +172,20 @@ Android формирует ID как `c-<номер USB-сеанса>-<номе�
 {"v":1,"type":"cmd","name":"scan_start","id":"c-000010","data":{"mode":"quick"}}
 ```
 
-`mode`: `quick` или `full`.
+`mode`: `quick` или `full` (прошивка ≥ 0.4.0, capability `scan_full`; более старая прошивка отвечает на `full` ошибкой `INVALID_ARGUMENT`).
 
-Диапазон по умолчанию вычисляет плата из IP/mask. В первой версии Android не передаёт произвольную удалённую подсеть. Пользовательский предел большого диапазона и параметры повторов могут быть добавлены в `data` только после согласования новой версии/возможностей.
+- **quick** — ARP, один повтор ARP, ICMP RTT найденных узлов и reverse DNS (capability `rdns`).
+- **full** — ARP, три повторных прохода с паузами, «пробуждение» известных устройств, ICMP RTT, reverse DNS, mDNS/DNS-SD, NetBIOS, SSDP + описания UPnP, WS-Discovery + метаданные. Порты в полном режиме не сканируются.
+
+Необязательное поле `hints` (только `full`, capability `scan_hints`) — до 32 устройств сети, известных Android по истории:
+
+```json
+{"v":1,"type":"cmd","name":"scan_start","id":"c-000011","data":{"mode":"full","hints":[{"ip":"192.168.1.50","mac":"02:11:22:33:44:55"},{"ip":"192.168.1.51"}]}}
+```
+
+`ip` обязателен и должен быть в подсети платы, `mac` необязателен. Не найденным после повторных проходов узлам плата отправляет ARP-запросы: адресно (unicast-кадр на известный MAC — точка доступа буферизует его для спящего клиента) и broadcast. Ошибка формата, больше 32 элементов, `hints` в быстром режиме или адрес вне подсети → `INVALID_ARGUMENT`.
+
+Диапазон по умолчанию вычисляет плата из IP/mask. Android не передаёт произвольную удалённую подсеть.
 
 ### `progress`
 
@@ -182,7 +193,7 @@ Android формирует ID как `c-<номер USB-сеанса>-<номе�
 {"v":1,"type":"event","name":"progress","id":"c-000010","data":{"stage":"discovery","completed":37,"total":254}}
 ```
 
-- `stage`: `discovery`, `enrichment` или другой документированный этап. Быстрый режим прошивки 0.1.0 использует `discovery` (первый ARP-проход, `total` — число адресов узлов), `discovery_retry` (повторный ARP по ненайденным) и `rtt` (ICMP echo к найденным узлам).
+- `stage`: документированный этап. `discovery` — первый ARP-проход (`total` — число адресов узлов); `discovery_retry` — повторный ARP по ненайденным, с 0.4.0 дополнительно `pass` и `passes` (номер прохода и их число); `wake` — ARP к известным устройствам из `hints` (`completed/total` — раунды); `rtt` — ICMP echo к найденным узлам; `rdns` — PTR-запросы (`completed/total` — узлы); `mdns`, `netbios`, `ssdp`, `upnp`, `wsd` — этапы обогащения полного режима. Для этапов-окон приёма (`mdns`, `ssdp`, `wsd`) `completed/total` отсутствуют.
 - `completed` и `total` необязательны, если количество заранее неизвестно.
 - События прогресса можно объединять; устройства и ошибки нельзя терять ради прогресса.
 
@@ -221,6 +232,20 @@ RTT найденного узла (быстрый режим, после ARP):
 {"v":1,"type":"event","name":"device_info","id":"c-000010","data":{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"ssdp","fields":{"friendly_name":"Living Room TV","manufacturer":"Example","model":"TV-2026"}}}
 ```
 
+Поля по источникам (прошивка 0.4.0). Строки обрезаются платой до 64 байт UTF-8 (по границе символа), событие целиком не длиннее ≈ 900 байт; длинные списки сервисов разбиваются на несколько событий:
+
+| `source` | Поля `fields` |
+|---|---|
+| `icmp` | `rtt_ms` |
+| `dns` | `hostname` — PTR-имя от DNS-сервера сети |
+| `mdns` | `hostname` (`*.local`), `services: [{type, name, port?}]` (`type` без `.local`, например `_airplay._tcp`), `txt: {md, model, rpMd, fn, ty, manufacturer, usb_MFG, usb_MDL, product}` — только эти ключи |
+| `netbios` | `netbios_name`, `workgroup` |
+| `ssdp` | `server` — заголовок SERVER |
+| `upnp` | `friendly_name`, `manufacturer`, `model`, `model_number`, `model_description`, `device_type` — корневое устройство описания |
+| `wsd` | `types: [...]` (из ProbeMatch); `friendly_name`, `manufacturer`, `model`, `computer` (из WS-Transfer Get; у Windows — `"ИМЯ/Workgroup:ГРУППА"`) |
+
+Узел, который ответил на multicast-запрос, но ещё не найден ARP, получает от платы ARP-запрос, а `device_info` уходит без `mac`; ARP-ответ затем приходит обычным `device_found`. Повторные одинаковые наблюдения плата не отправляет.
+
 Правила:
 
 - `fields` содержит только поля, реально полученные из указанного источника.
@@ -237,7 +262,7 @@ RTT найденного узла (быстрый режим, после ARP):
 
 `devices` — число уникальных узлов по внутреннему объединению платы за эту операцию. Android может получить больше наблюдений, чем устройств.
 
-Необязательный объект `stats` — диагностика без сетевых данных: `hosts`, `elapsed_ms`, `arp_sent`, `arp_send_errors`, `arp_rx`, `arp_ring_drops`, `passive`, `icmp_replies`, `queue_high_water`, `free_heap`. Android не обязан его разбирать.
+Необязательный объект `stats` — диагностика без сетевых данных: `hosts`, `elapsed_ms`, `arp_sent`, `arp_send_errors`, `arp_rx`, `arp_ring_drops`, `passive`, `icmp_replies`, `queue_high_water`, `free_heap`; с 0.4.0 — `mode`, `late_found`, `enrich_ms`, `rdns_names`, `rdns_rx`, `rdns_err`, `udp_drops`, в полном режиме `retry_passes`, `hints`, `wake_found`, `mdns_rx`, `nb_names`, `ssdp_hosts`, `upnp_ok`, `wsd_hosts`, `wsd_ok`, `wsd_guess_addr`, а при нехватке памяти — `skipped` (пропущенные этапы). Android не обязан его разбирать.
 
 ## 8. Ping
 

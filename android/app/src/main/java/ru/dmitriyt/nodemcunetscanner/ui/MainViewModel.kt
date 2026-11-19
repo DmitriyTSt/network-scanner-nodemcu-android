@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.ScannerApp
 import ru.dmitriyt.nodemcunetscanner.data.NetworkSummary
+import ru.dmitriyt.nodemcunetscanner.session.BoardSession
+import ru.dmitriyt.nodemcunetscanner.session.ScanMode
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 import ru.dmitriyt.nodemcunetscanner.session.WifiScanStatus
 import ru.dmitriyt.nodemcunetscanner.wifi.WifiProfile
@@ -61,12 +63,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.profiles.delete(profile.id) }
     }
 
-    /** Запускает скан текущей сети и открывает её экран. */
-    fun startScan(open: (networkId: Long) -> Unit) {
+    /**
+     * Запускает скан текущей сети и открывает её экран. Полный режим передаёт плате
+     * известные устройства сети (hints) для повторной попытки их разбудить.
+     */
+    fun startScan(mode: ScanMode = ScanMode.QUICK, open: (networkId: Long) -> Unit) {
         val wifi = session.value.wifi ?: return
         viewModelScope.launch {
             val networkId = app.history.ensureNetwork(wifi.ssid, wifi.subnet)
-            if (app.session.startScan()) open(networkId)
+            val hints = if (mode == ScanMode.FULL) app.history.hints(networkId, BoardSession.MAX_HINTS) else emptyList()
+            if (app.session.startScan(mode, hints)) open(networkId)
         }
     }
 

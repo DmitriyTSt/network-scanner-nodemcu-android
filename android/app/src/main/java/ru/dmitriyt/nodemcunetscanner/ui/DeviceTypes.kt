@@ -10,7 +10,7 @@ import ru.dmitriyt.nodemcunetscanner.R
 
 /**
  * Пользовательский тип устройства (фиксированный список). В Room хранится [name].
- * Этот же список будет использовать автораспознавание на этапе 3.
+ * Этот же список использует автораспознавание (`assets/recognition_rules.json`).
  */
 enum class DeviceType(@StringRes val label: Int, val icon: ImageVector) {
     ROUTER(R.string.type_router, TypeIcons.router),
@@ -68,8 +68,8 @@ object TypeIcons {
     )
     val tv = icon(
         "tv",
-        "M21,3H3c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h5v2h8v-2h5c1.1,0 1.99,-0.9 1.99,-2L23,5c0,-1.1 -0.9,-2 -2,-2z" +
-            "M21,17H3V5h18v12z",
+        "M21,6h-7.59l3.29,-3.29L16,2l-4,4 -4,-4 -0.71,0.71L10.59,6H3c-1.1,0 -2,0.89 -2,2v12c0,1.1 0.9,2 2,2h18" +
+            "c1.1,0 2,-0.9 2,-2V8c0,-1.11 -0.9,-2 -2,-2zM21,20H3V8h18v12zM9,10v8l7,-4z",
     )
     val printer = icon(
         "printer",
@@ -120,3 +120,7 @@ object TypeIcons {
             "h2v2h2v-2h2c1.1,0 2,-0.9 2,-2v-2h2v-2h-2v-2h2zM17,17H7V7h10v10z",
     )
 }
+
+/** Иконка в списке: тип пользователя, иначе уверенный автотип. */
+fun ru.dmitriyt.nodemcunetscanner.data.DeviceItem.listIcon(): ImageVector =
+    (DeviceType.of(device.userType) ?: DeviceType.of(confidentAutoType))?.icon ?: TypeIcons.unknown

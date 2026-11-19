@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -479,11 +480,57 @@ class BoardSessionTest {
         assertEquals("USB_DISCONNECTED", finished.failureCode)
     }
 
+    @Test
+    fun `full scan sends mode and hints and splits info events`() = runTest {
+        val s = connectedSession(caps = FULL_CAPS)
+        val link = currentLink
+        val events = mutableListOf<BoardSession.ScanEvent>()
+        backgroundScope.launch { s.scanEvents.collect { events += it } }
+        val hints = (1..40).map { ScanHint("192.168.1.$it", if (it == 1) "02:11:22:33:44:55" else null) }
+        assertTrue(s.startScan(ScanMode.FULL, hints))
+        runCurrent()
+        val cmd = link.sent.last { it["name"]!!.jsonPrimitive.content == "scan_start" }["data"]!!.jsonObject
+        assertEquals("full", cmd["mode"]!!.jsonPrimitive.content)
+        val sentHints = cmd["hints"]!!.jsonArray
+        assertEquals(BoardSession.MAX_HINTS, sentHints.size)
+        assertEquals("02:11:22:33:44:55", sentHints[0].jsonObject["mac"]!!.jsonPrimitive.content)
+        assertNull(sentHints[1].jsonObject["mac"])
+        val id = link.lastId("scan_start")
+        link.emit("progress", id, """{"stage":"discovery_retry","completed":5,"total":10,"pass":2,"passes":3}""")
+        link.emit("device_info", id, """{"mac":"02:11:22:33:44:55","ip":"192.168.1.50","source":"icmp","fields":{"rtt_ms":4.1}}""")
+        link.emit("device_info", id, """{"ip":"192.168.1.60","source":"mdns","fields":{"hostname":"tv.local"}}""")
+        runCurrent()
+        val scan = s.state.value.scan!!
+        assertEquals(ScanMode.FULL, scan.mode)
+        assertEquals(2, scan.pass)
+        assertEquals(3, scan.passes)
+        val started = events[0] as BoardSession.ScanEvent.Started
+        assertEquals(ScanMode.FULL, started.mode)
+        assertEquals("192.168.1.1", started.gateway)
+        // RTT остаётся наблюдением устройства, имя уходит событием Info.
+        assertEquals(4.1, (events[1] as BoardSession.ScanEvent.Device).rttMs!!, 0.001)
+        val info = events[2] as BoardSession.ScanEvent.Info
+        assertEquals("mdns", info.source)
+        assertNull(info.mac)
+        assertEquals(3, events.size)
+    }
+
+    @Test
+    fun `full scan refused without capability and hints dropped without scan_hints`() = runTest {
+        val s = connectedSession()
+        assertFalse(s.startScan(ScanMode.FULL))
+        val s2 = connectedSession(caps = "\"scan_full\"")
+        assertTrue(s2.startScan(ScanMode.FULL, listOf(ScanHint("192.168.1.2", null))))
+        runCurrent()
+        val cmd = currentLink.sent.last { it["name"]!!.jsonPrimitive.content == "scan_start" }["data"]!!.jsonObject
+        assertNull(cmd["hints"])
+    }
+
     private lateinit var currentLink: FakeLink
 
-    private fun TestScope.connectedSession(): BoardSession {
+    private fun TestScope.connectedSession(caps: String = "\"wifi_scan\",\"ping\""): BoardSession {
         val s = newSession()
-        currentLink = FakeLink().apply { standardBoard(wifiConnected = true) }
+        currentLink = FakeLink().apply { standardBoard(wifiConnected = true, caps = caps) }
         s.attach(currentLink)
         runCurrent()
         assertEquals(Phase.READY, s.state.value.phase)
@@ -491,6 +538,7 @@ class BoardSessionTest {
     }
 
     private companion object {
+        const val FULL_CAPS = "\"wifi_scan\",\"ping\",\"scan_full\",\"scan_hints\""
         const val WIFI_JSON =
             """{"state":"connected","ssid":"HomeWiFi","ip":"192.168.1.34","mask":"255.255.255.0",""" +
                 """"gateway":"192.168.1.1","dns":["192.168.1.1"],"rssi":-61,"mac":"60:01:94:00:00:01"}"""

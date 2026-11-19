@@ -65,12 +65,28 @@ class BoardSession(
     sealed interface ScanEvent {
         val requestId: String
 
-        data class Started(override val requestId: String, val ssid: String, val subnet: String, val at: Long) : ScanEvent
+        data class Started(
+            override val requestId: String,
+            val ssid: String,
+            val subnet: String,
+            val gateway: String?,
+            val mode: ScanMode,
+            val at: Long,
+        ) : ScanEvent
         data class Device(
             override val requestId: String,
             val mac: String?,
             val ip: String,
             val rttMs: Double?,
+            val at: Long,
+        ) : ScanEvent
+        /** Имена и метаданные узла из одного источника (`device_info`, кроме чистого RTT). */
+        data class Info(
+            override val requestId: String,
+            val mac: String?,
+            val ip: String,
+            val source: String,
+            val fields: JsonObject,
             val at: Long,
         ) : ScanEvent
         data class Finished(override val requestId: String, val status: ScanStatus, val failureCode: String?, val at: Long) : ScanEvent
@@ -194,13 +210,19 @@ class BoardSession(
         return true
     }
 
-    fun startScan(): Boolean {
+    /**
+     * Скан текущей сети. Полный режим требует `scan_full`; [hints] передаются, только
+     * если плата поддерживает `scan_hints` (не больше [MAX_HINTS]).
+     */
+    fun startScan(mode: ScanMode = ScanMode.QUICK, hints: List<ScanHint> = emptyList()): Boolean {
         preemptWifiScan()
         val wifi = _state.value.wifi
+        val board = _state.value.board
         if (op != null || _state.value.phase != Phase.READY || wifi == null) return false
+        if (mode == ScanMode.FULL && board?.canFullScan != true) return false
         val id = nextId()
         op = Operation.Scan(id)
-        scanChannel.trySend(ScanEvent.Started(id, wifi.ssid, wifi.subnet, now()))
+        scanChannel.trySend(ScanEvent.Started(id, wifi.ssid, wifi.subnet, wifi.gateway.ifEmpty { null }, mode, now()))
         _state.update {
             it.copy(
                 phase = Phase.SCANNING,
@@ -213,11 +235,28 @@ class BoardSession(
                     completed = null,
                     total = null,
                     devices = emptyList(),
+                    mode = mode,
                 ),
             )
         }
         kickWatchdog()
-        sendAsync(ProtocolCodec.encodeCommand("scan_start", id, buildJsonObject { put("mode", "quick") }))
+        val data = buildJsonObject {
+            put("mode", mode.wire)
+            if (mode == ScanMode.FULL && board?.canHints == true && hints.isNotEmpty()) {
+                put(
+                    "hints",
+                    JsonArray(
+                        hints.take(MAX_HINTS).map { h ->
+                            buildJsonObject {
+                                put("ip", h.ip)
+                                h.mac?.let { put("mac", it) }
+                            }
+                        },
+                    ),
+                )
+            }
+        }
+        sendAsync(ProtocolCodec.encodeCommand("scan_start", id, data))
         return true
     }
 
@@ -486,14 +525,20 @@ class BoardSession(
 
     private fun onScanEvent(ev: BoardEvent) {
         when (ev) {
-            is BoardEvent.Progress -> updateScan { it.copy(stage = ev.stage, completed = ev.completed, total = ev.total) }
+            is BoardEvent.Progress -> updateScan {
+                it.copy(stage = ev.stage, completed = ev.completed, total = ev.total, pass = ev.pass, passes = ev.passes)
+            }
             is BoardEvent.DeviceFound -> {
                 updateScan { it.copy(devices = DeviceMerger.found(it.devices, ev)) }
                 emitScan { ScanEvent.Device(it, ev.mac, ev.ip, ev.rttMs, now()) }
             }
             is BoardEvent.DeviceInfo -> {
                 updateScan { it.copy(devices = DeviceMerger.info(it.devices, ev)) }
-                emitScan { ScanEvent.Device(it, ev.mac, ev.ip, ev.fields.double("rtt_ms"), now()) }
+                val rtt = ev.fields.double("rtt_ms")
+                if (ev.fields.keys.any { it != "rtt_ms" }) {
+                    emitScan { ScanEvent.Info(it, ev.mac, ev.ip, ev.source, ev.fields, now()) }
+                }
+                if (rtt != null || ev.fields.isEmpty()) emitScan { ScanEvent.Device(it, ev.mac, ev.ip, rtt, now()) }
             }
             is BoardEvent.Done -> {
                 finishOp()
@@ -688,5 +733,6 @@ class BoardSession(
         const val PING_COUNT = 4
         const val PING_INTERVAL_MS = 1000
         const val PING_TIMEOUT_MS = 1000
+        const val MAX_HINTS = 32
     }
 }

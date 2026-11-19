@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ru.dmitriyt.nodemcunetscanner.R
+import ru.dmitriyt.nodemcunetscanner.data.AttrKey
+import ru.dmitriyt.nodemcunetscanner.data.Confidence
 import ru.dmitriyt.nodemcunetscanner.data.DeviceItem
 import ru.dmitriyt.nodemcunetscanner.data.HistoryMerger.Presence
 import ru.dmitriyt.nodemcunetscanner.data.IpHistoryEntity
@@ -54,10 +56,9 @@ import ru.dmitriyt.nodemcunetscanner.session.PingState
 import ru.dmitriyt.nodemcunetscanner.session.PingStatus
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 
-/** Имя для заголовков: пользовательское → производитель → «Неизвестное устройство». */
+/** Имя для заголовков: пользовательское → сетевое → производитель → «Неизвестное устройство». */
 @Composable
-fun DeviceItem.displayName(): String =
-    device.userName?.takeIf { it.isNotBlank() } ?: vendor ?: stringResource(R.string.device_unknown_name)
+fun DeviceItem.displayName(): String = shownName ?: vendor ?: stringResource(R.string.device_unknown_name)
 
 @Composable
 fun DeviceScreen(
@@ -65,6 +66,7 @@ fun DeviceScreen(
     ui: DeviceUi?,
     onBack: () -> Unit,
     onSave: (name: String?, type: DeviceType?, note: String?) -> Unit,
+    onUseName: (String) -> Unit,
     onPing: () -> Unit,
     onCancelPing: () -> Unit,
     loadCandidates: suspend () -> List<DeviceItem>,
@@ -119,6 +121,10 @@ fun DeviceScreen(
                 }
             }
             item(key = "info") { InfoCard(item) }
+            item(key = "recognition") { RecognitionCard(item) }
+            item(key = "names") { NamesCard(item, onUseName) }
+            if (item.services.isNotEmpty()) item(key = "services") { ServicesCard(item) }
+            if (item.attrs.isNotEmpty()) item(key = "details") { DetailsCard(item) }
             item(key = "ping") { PingCard(state, ui, onPing, onCancelPing) }
             val ips = collapseIpHistory(ui.ipHistory)
             if (ips.size > 1) {
@@ -213,8 +219,8 @@ private fun InfoCard(item: DeviceItem) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val type = DeviceType.of(d.userType)
-                Icon(type?.icon ?: TypeIcons.unknown, contentDescription = null)
+                val type = DeviceType.of(d.userType) ?: DeviceType.of(item.confidentAutoType)
+                Icon(item.listIcon(), contentDescription = null)
                 Text(
                     type?.let { stringResource(it.label) } ?: stringResource(R.string.type_none),
                     style = MaterialTheme.typography.titleMedium,
@@ -246,6 +252,170 @@ private fun InfoCard(item: DeviceItem) {
             }
         }
     }
+}
+
+@Composable
+private fun confidenceText(c: Confidence): String = stringResource(
+    when (c) {
+        Confidence.HIGH -> R.string.confidence_high
+        Confidence.MEDIUM -> R.string.confidence_medium
+        Confidence.LOW -> R.string.confidence_low
+    },
+)
+
+/** Осторожная формулировка: «Вероятно, телевизор» при средней уверенности, «Возможно, …» при низкой. */
+@Composable
+private fun recognitionPhrase(type: DeviceType, c: Confidence): String {
+    val label = stringResource(type.label)
+    return when (c) {
+        Confidence.HIGH -> stringResource(R.string.recognition_high, label)
+        Confidence.MEDIUM -> stringResource(R.string.recognition_medium, label.lowercase())
+        Confidence.LOW -> stringResource(R.string.recognition_low, label.lowercase())
+    }
+}
+
+@Composable
+private fun RecognitionCard(item: DeviceItem) {
+    val rec = item.recognition
+    val autoType = DeviceType.of(rec?.type)
+    val userType = DeviceType.of(item.device.userType)
+    SectionCard(title = stringResource(R.string.recognition_title)) {
+        if (userType != null) {
+            Text(stringResource(R.string.recognition_user_type, stringResource(userType.label)), fontWeight = FontWeight.Medium)
+        }
+        if (autoType != null && rec?.confidence != null) {
+            val phrase = recognitionPhrase(autoType, rec.confidence) + " · " + confidenceText(rec.confidence)
+            if (userType != null) {
+                HintLine(stringResource(R.string.recognition_auto_note, phrase))
+            } else {
+                Text(phrase, fontWeight = FontWeight.Medium)
+            }
+        } else if (userType == null) {
+            HintLine(stringResource(R.string.recognition_none))
+        }
+        rec?.model?.let { Text(stringResource(R.string.recognition_model, it), style = MaterialTheme.typography.bodyMedium) }
+        if (rec != null && rec.reasons.isNotEmpty()) {
+            HintLine(stringResource(R.string.recognition_reasons))
+            rec.reasons.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun sourceLabel(source: String): String = when (source) {
+    "dns" -> stringResource(R.string.source_dns)
+    "mdns" -> stringResource(R.string.source_mdns)
+    "netbios" -> stringResource(R.string.source_netbios)
+    "ssdp" -> stringResource(R.string.source_ssdp)
+    "upnp" -> stringResource(R.string.source_upnp)
+    "wsd" -> stringResource(R.string.source_wsd)
+    else -> source
+}
+
+@Composable
+private fun NamesCard(item: DeviceItem, onUseName: (String) -> Unit) {
+    // Одно значение из нескольких источников показывается одной строкой.
+    val rows = item.names
+        .groupBy { it.value }
+        .map { (value, list) -> value to list.map { it.source }.distinct() }
+        .sortedBy { (value, _) -> if (value == item.autoName?.value) 0 else 1 }
+    SectionCard(title = stringResource(R.string.names_title)) {
+        if (rows.isEmpty()) {
+            HintLine(stringResource(R.string.names_empty))
+            HintLine(stringResource(R.string.names_full_scan_hint))
+        }
+        rows.forEach { (value, sources) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    HintLine(sources.map { sourceLabel(it) }.joinToString(", "))
+                }
+                if (item.device.userName == value) {
+                    HintLine(stringResource(R.string.name_in_use))
+                } else {
+                    TextButton(onClick = { onUseName(value) }) { Text(stringResource(R.string.action_use_name)) }
+                }
+            }
+        }
+    }
+}
+
+/** Понятные подписи частых типов DNS-SD. */
+private val SERVICE_LABELS = mapOf(
+    "_airplay._tcp" to "AirPlay",
+    "_raop._tcp" to "AirPlay Audio",
+    "_companion-link._tcp" to "Apple Companion",
+    "_device-info._tcp" to "Сведения об устройстве",
+    "_googlecast._tcp" to "Google Cast",
+    "_spotify-connect._tcp" to "Spotify Connect",
+    "_ipp._tcp" to "Печать (IPP)",
+    "_ipps._tcp" to "Печать (IPPS)",
+    "_printer._tcp" to "Печать (LPD)",
+    "_pdl-datastream._tcp" to "Печать (порт 9100)",
+    "_smb._tcp" to "Общие папки (SMB)",
+    "_afpovertcp._tcp" to "Общие папки (AFP)",
+    "_ssh._tcp" to "SSH",
+    "_sftp-ssh._tcp" to "SFTP",
+    "_http._tcp" to "Веб-интерфейс",
+    "_https._tcp" to "Веб-интерфейс (HTTPS)",
+    "_workstation._tcp" to "Рабочая станция",
+    "_hap._tcp" to "HomeKit",
+    "_androidtvremote2._tcp" to "Android TV Remote",
+    "_yandexio._tcp" to "Яндекс",
+    "_amzn-wplay._tcp" to "Amazon Fire TV",
+    "_sleep-proxy._udp" to "Bonjour Sleep Proxy",
+    "_rdlink._tcp" to "Apple Remote",
+)
+
+@Composable
+private fun ServicesCard(item: DeviceItem) {
+    val services = item.services.distinctBy { it.type to it.name }.sortedBy { it.type }
+    SectionCard(title = stringResource(R.string.services_title)) {
+        services.forEach { s ->
+            Column {
+                val label = SERVICE_LABELS[s.type.lowercase()]
+                Text(
+                    (label ?: s.type) + (s.port?.let { " · " + stringResource(R.string.service_port, it) } ?: ""),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                val details = listOfNotNull(s.name.takeIf { it.isNotBlank() }, if (label != null) s.type else null)
+                if (details.isNotEmpty()) HintLine(details.joinToString(" · "))
+            }
+        }
+    }
+}
+
+@Composable
+private fun attrLabel(key: String): String = when (key) {
+    AttrKey.MANUFACTURER -> stringResource(R.string.attr_manufacturer)
+    AttrKey.MODEL -> stringResource(R.string.attr_model)
+    AttrKey.MODEL_NUMBER -> stringResource(R.string.attr_model_number)
+    AttrKey.MODEL_DESCRIPTION -> stringResource(R.string.attr_model_description)
+    AttrKey.DEVICE_TYPE -> stringResource(R.string.attr_device_type)
+    AttrKey.SERVER -> stringResource(R.string.attr_server)
+    AttrKey.WORKGROUP -> stringResource(R.string.attr_workgroup)
+    AttrKey.WSD_TYPES -> stringResource(R.string.attr_wsd_types)
+    else -> key
+}
+
+@Composable
+private fun DetailsCard(item: DeviceItem) {
+    val order = listOf(
+        AttrKey.MANUFACTURER, AttrKey.MODEL, AttrKey.MODEL_NUMBER, AttrKey.MODEL_DESCRIPTION,
+        AttrKey.DEVICE_TYPE, AttrKey.WSD_TYPES, AttrKey.WORKGROUP, AttrKey.SERVER,
+    )
+    val attrs = item.attrs.sortedWith(compareBy({ order.indexOf(it.key).let { i -> if (i < 0) order.size else i } }, { it.source }))
+    SectionCard(title = stringResource(R.string.details_title)) {
+        attrs.forEach { a ->
+            KeyValueWide(attrLabel(a.key) + " (" + sourceLabel(a.source) + ")", a.value)
+        }
+    }
+}
+
+@Composable
+private fun HintLine(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

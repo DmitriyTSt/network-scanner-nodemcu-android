@@ -3,19 +3,36 @@ package ru.dmitriyt.nodemcunetscanner.data
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import ru.dmitriyt.nodemcunetscanner.data.HistoryMerger.Presence
+import ru.dmitriyt.nodemcunetscanner.session.ScanHint
 
-/** Устройство для UI: запись Room + производитель + статус относительно последнего скана. */
+/**
+ * Устройство для UI: запись Room + производитель + статус относительно последнего скана,
+ * сетевые имена/сервисы/атрибуты, автоматическое имя и распознавание.
+ */
 data class DeviceItem(
     val device: DeviceEntity,
     val vendor: String?,
     /** Null — у сети ещё нет сканов (не бывает для записанных устройств). */
     val presence: Presence?,
+    val names: List<DeviceNameEntity> = emptyList(),
+    val services: List<DeviceServiceEntity> = emptyList(),
+    val attrs: List<DeviceAttrEntity> = emptyList(),
+    val autoName: AutoName? = null,
+    val recognition: Recognition? = null,
 ) {
     val randomMac: Boolean get() = MacAddress.isRandom(device.mac)
+
+    /** Имя для списка: пользовательское, иначе автоматическое. */
+    val shownName: String? get() = device.userName?.takeIf { it.isNotBlank() } ?: autoName?.value
+
+    /** Автотип для иконки: только при средней и высокой уверенности. */
+    val confidentAutoType: String?
+        get() = recognition?.takeIf { (it.confidence ?: Confidence.LOW) >= Confidence.MEDIUM }?.type
 }
 
 data class NetworkSnapshot(
@@ -26,7 +43,11 @@ data class NetworkSnapshot(
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class HistoryRepository(private val dao: HistoryDao, private val oui: OuiDatabase) {
+class HistoryRepository(
+    private val dao: HistoryDao,
+    private val oui: OuiDatabase,
+    private val recognizer: () -> Recognizer,
+) {
 
     val summaries: Flow<List<NetworkSummary>> = dao.observeSummaries()
 
@@ -35,7 +56,7 @@ class HistoryRepository(private val dao: HistoryDao, private val oui: OuiDatabas
     fun network(networkId: Long): Flow<NetworkSnapshot> {
         val lastScan = dao.observeLastScan(networkId)
         val found = lastScan.flatMapLatest { scan -> scan?.let { dao.observeFoundIds(it.id) } ?: flowOf(emptyList()) }
-        return combine(
+        val base = combine(
             dao.observeNetwork(networkId),
             dao.observeDevices(networkId),
             lastScan,
@@ -43,16 +64,40 @@ class HistoryRepository(private val dao: HistoryDao, private val oui: OuiDatabas
             found,
         ) { network, devices, last, scanCount, foundIds ->
             Raw(network, devices, last, scanCount, foundIds.toSet())
-        }.map { raw ->
+        }
+        val extra = combine(dao.observeNames(networkId), dao.observeServices(networkId), dao.observeAttrs(networkId)) { n, s, a ->
+            Extra(n.groupBy { it.deviceId }, s.groupBy { it.deviceId }, a.groupBy { it.deviceId })
+        }
+        return combine(base, extra) { raw, ex ->
+            val rec = recognizer()
             val items = raw.devices.map { d ->
                 val presence = raw.lastScan?.let {
                     HistoryMerger.presence(d, it, d.id in raw.found, lastScanIsFirst = raw.scanCount <= 1)
                 }
-                DeviceItem(d, oui.vendor(d.mac), presence)
+                val vendor = oui.vendor(d.mac)
+                val names = ex.names[d.id].orEmpty()
+                val services = ex.services[d.id].orEmpty()
+                val attrs = ex.attrs[d.id].orEmpty()
+                val facts = DeviceFacts(
+                    vendor = vendor,
+                    randomMac = MacAddress.isRandom(d.mac),
+                    isGateway = raw.network?.gateway != null && raw.network.gateway == d.currentIp,
+                    names = names,
+                    services = services,
+                    attrs = attrs,
+                )
+                DeviceItem(d, vendor, presence, names, services, attrs, NameChooser.pick(names, attrs), rec.recognize(facts))
             }
             NetworkSnapshot(raw.network, raw.lastScan, items, raw.found)
         }
     }
+
+    /** Известные устройства сети для «пробуждения» в полном скане: самые свежие сначала. */
+    suspend fun hints(networkId: Long, limit: Int): List<ScanHint> =
+        dao.observeDevices(networkId).first()
+            .sortedByDescending { it.lastSeenAt }
+            .take(limit)
+            .map { ScanHint(it.currentIp, it.mac) }
 
     fun ipHistory(deviceId: Long): Flow<List<IpHistoryEntity>> = dao.observeIpHistory(deviceId)
 
@@ -74,5 +119,11 @@ class HistoryRepository(private val dao: HistoryDao, private val oui: OuiDatabas
         val lastScan: ScanEntity?,
         val scanCount: Int,
         val found: Set<Long>,
+    )
+
+    private data class Extra(
+        val names: Map<Long, List<DeviceNameEntity>>,
+        val services: Map<Long, List<DeviceServiceEntity>>,
+        val attrs: Map<Long, List<DeviceAttrEntity>>,
     )
 }

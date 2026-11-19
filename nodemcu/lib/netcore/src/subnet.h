@@ -25,6 +25,9 @@ uint32_t ipFromBytes(const uint8_t b[4]);
 // знаков и ведущих нулей ("010" отклоняется). Результат — порядок байт хоста.
 bool parseIpv4(const char* s, uint32_t* out);
 
+// "aa:bb:cc:dd:ee:ff" (регистр не важен, только двоеточия).
+bool parseMac(const char* s, uint8_t out[6]);
+
 // Битовая карта найденных узлов фиксированного размера.
 class HostBitmap {
  public:

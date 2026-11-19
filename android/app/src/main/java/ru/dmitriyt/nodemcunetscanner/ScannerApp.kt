@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.data.AppDatabase
 import ru.dmitriyt.nodemcunetscanner.data.HistoryRepository
 import ru.dmitriyt.nodemcunetscanner.data.OuiDatabase
+import ru.dmitriyt.nodemcunetscanner.data.Recognizer
 import ru.dmitriyt.nodemcunetscanner.data.ScanRecorder
 import ru.dmitriyt.nodemcunetscanner.session.BoardSession
 import ru.dmitriyt.nodemcunetscanner.usb.UsbBoardConnector
@@ -36,7 +37,8 @@ class ScannerApp : Application() {
         val log: (String) -> Unit = { if (BuildConfig.DEBUG) Log.d(TAG, it) }
         db = AppDatabase.create(this)
         oui = OuiDatabase { assets.open("oui.tsv") }
-        history = HistoryRepository(db.history(), oui)
+        val rules = lazy { Recognizer.load(assets.open("recognition_rules.json")) }
+        history = HistoryRepository(db.history(), oui) { rules.value }
         session = BoardSession(scope, appVersion = BuildConfig.VERSION_NAME, log = log)
         ScanRecorder(db.history(), scope, log).start(session.scanEvents)
         connector = UsbBoardConnector(this, session, log)

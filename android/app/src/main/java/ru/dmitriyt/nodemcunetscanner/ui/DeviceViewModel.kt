@@ -69,6 +69,12 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
         viewModelScope.launch { app.history.saveUserFields(deviceId, name, type?.name, note) }
     }
 
+    /** Обнаруженное сетевое имя становится пользовательским; тип и заметка не меняются. */
+    fun useName(name: String) {
+        val d = ui.value?.item?.device ?: return
+        viewModelScope.launch { app.history.saveUserFields(deviceId, name, d.userType, d.note) }
+    }
+
     /** С кем можно объединить: устройства этой сети, ни разу не найденные в одном скане с этим. */
     suspend fun mergeCandidates(): List<DeviceItem> {
         val current = ui.value ?: return emptyList()

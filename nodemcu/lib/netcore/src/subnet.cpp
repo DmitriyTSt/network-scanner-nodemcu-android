@@ -44,6 +44,29 @@ bool parseIpv4(const char* s, uint32_t* out) {
   return true;
 }
 
+static int hexDigit(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+bool parseMac(const char* s, uint8_t out[6]) {
+  if (s == nullptr) return false;
+  for (int i = 0; i < 6; i++) {
+    int hi = hexDigit(s[0]);
+    int lo = hi < 0 ? -1 : hexDigit(s[1]);
+    if (lo < 0) return false;
+    out[i] = uint8_t(hi * 16 + lo);
+    s += 2;
+    if (i < 5) {
+      if (*s != ':') return false;
+      s++;
+    }
+  }
+  return *s == 0;
+}
+
 void HostBitmap::reset(uint32_t count) {
   memset(bits_, 0, sizeof(bits_));
   size_ = count > kMaxHosts ? kMaxHosts : count;

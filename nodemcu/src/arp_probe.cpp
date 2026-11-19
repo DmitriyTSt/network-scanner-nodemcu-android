@@ -5,8 +5,11 @@
 extern "C" {
 #include <lwip/def.h>
 #include <lwip/etharp.h>
+#include <lwip/netif.h>
 #include <lwip/pbuf.h>
 #include <lwip/prot/etharp.h>
+#include <lwip/prot/ethernet.h>
+#include <netif/ethernet.h>
 }
 
 #include "subnet.h"
@@ -64,6 +67,38 @@ bool sendRequest(struct netif* nif, uint32_t ip) {
   ip4_addr_t addr;
   addr.addr = lwip_htonl(ip);
   err_t err = etharp_request(nif, &addr);
+  if (err == ERR_OK) {
+    st.sent++;
+    return true;
+  }
+  st.send_errors++;
+  return false;
+}
+
+bool sendUnicastRequest(struct netif* nif, uint32_t ip, const uint8_t mac[6]) {
+  pbuf* p = pbuf_alloc(PBUF_LINK, SIZEOF_ETHARP_HDR, PBUF_RAM);
+  if (p == nullptr) {
+    st.send_errors++;
+    return false;
+  }
+  uint8_t* h = static_cast<uint8_t*>(p->payload);
+  h[0] = 0x00;
+  h[1] = 0x01;  // Ethernet
+  h[2] = 0x08;
+  h[3] = 0x00;  // IPv4
+  h[4] = 6;
+  h[5] = 4;
+  h[6] = 0x00;
+  h[7] = 0x01;  // request
+  memcpy(h + 8, nif->hwaddr, 6);
+  uint32_t self = lwip_ntohl(ip4_addr_get_u32(netif_ip4_addr(nif)));
+  for (int i = 0; i < 4; i++) h[14 + i] = uint8_t(self >> (24 - 8 * i));
+  memset(h + 18, 0, 6);
+  for (int i = 0; i < 4; i++) h[24 + i] = uint8_t(ip >> (24 - 8 * i));
+  eth_addr dst;
+  memcpy(dst.addr, mac, 6);
+  err_t err = ethernet_output(nif, p, reinterpret_cast<const eth_addr*>(nif->hwaddr), &dst, ETHTYPE_ARP);
+  pbuf_free(p);
   if (err == ERR_OK) {
     st.sent++;
     return true;

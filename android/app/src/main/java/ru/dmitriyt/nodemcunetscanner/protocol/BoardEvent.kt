@@ -22,6 +22,8 @@ sealed interface BoardEvent {
         val stage: String,
         val completed: Int?,
         val total: Int?,
+        val pass: Int? = null,
+        val passes: Int? = null,
     ) : BoardEvent
 
     data class DeviceFound(

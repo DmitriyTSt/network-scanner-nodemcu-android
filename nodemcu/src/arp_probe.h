@@ -36,4 +36,8 @@ const Stats& stats();
 // ip — в порядке байт хоста. Возвращает false при ошибке отправки (ERR_MEM и т.п.).
 bool sendRequest(struct netif* nif, uint32_t ip);
 
+// ARP request адресно на известный MAC (unicast-кадр): точка доступа буферизует
+// его для спящего клиента и будит его через TIM, в отличие от broadcast.
+bool sendUnicastRequest(struct netif* nif, uint32_t ip, const uint8_t mac[6]);
+
 }  // namespace arp

@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +28,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +50,8 @@ import ru.dmitriyt.nodemcunetscanner.data.DeviceItem
 import ru.dmitriyt.nodemcunetscanner.data.HistoryMerger.Presence
 import ru.dmitriyt.nodemcunetscanner.data.NetworkEntity
 import ru.dmitriyt.nodemcunetscanner.data.NetworkSnapshot
+import ru.dmitriyt.nodemcunetscanner.data.ScanRecordMode
+import ru.dmitriyt.nodemcunetscanner.data.ScanRecordStatus
 import ru.dmitriyt.nodemcunetscanner.session.DeviceMerger
 import ru.dmitriyt.nodemcunetscanner.session.Phase
 import ru.dmitriyt.nodemcunetscanner.session.ScanState
@@ -77,12 +81,14 @@ fun NetworkScreen(
     onBack: () -> Unit,
     onCancel: () -> Unit,
     onRescan: () -> Unit,
+    onFullScan: () -> Unit,
     onOpenDevice: (Long) -> Unit,
 ) {
     val network = snapshot?.network
     val scan = state.scanOf(network)
     val running = scan?.status == ScanStatus.RUNNING
     val here = state.isOn(network)
+    val canFull = here && state.board?.canFullScan == true
 
     val rows = buildList {
         if (here) state.wifi?.let { add(ListRow.Self(it, boardVendor)) }
@@ -108,6 +114,11 @@ fun NetworkScreen(
                             )
                         }
                     } else if (here) {
+                        if (canFull) {
+                            IconButton(onClick = onFullScan, enabled = state.phase == Phase.READY) {
+                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_full_scan))
+                            }
+                        }
                         IconButton(onClick = onRescan, enabled = state.phase == Phase.READY) {
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.action_scan_again))
                         }
@@ -155,6 +166,13 @@ fun NetworkScreen(
                         else -> stringResource(R.string.scan_empty_hint)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        // После быстрого скана предлагаем дополнить карточки полным.
+                        if (canFull && !running && last != null && last.mode == ScanRecordMode.QUICK && last.status != ScanRecordStatus.RUNNING) {
+                            TextButton(onClick = onFullScan, enabled = state.phase == Phase.READY, contentPadding = PaddingValues(0.dp)) {
+                                Text(stringResource(R.string.full_scan_offer))
+                            }
+                            HintText(stringResource(R.string.full_scan_hint))
+                        }
                         if (hint != null) HintText(hint)
                         if (!here && network != null) HintText(stringResource(R.string.network_offline_hint, network.ssid))
                     }
@@ -175,10 +193,12 @@ private fun networkSubtitle(scan: ScanState?, snapshot: NetworkSnapshot?): Strin
     val last = snapshot?.lastScan ?: return stringResource(R.string.network_never_scanned)
     val count = snapshot.foundInLast.size
     val time = formatTime(last.startedAt)
-    return if (last.status.partial) {
-        stringResource(R.string.network_last_scan_partial, time, count)
-    } else {
-        stringResource(R.string.network_last_scan, time, count)
+    val full = last.mode == ScanRecordMode.FULL
+    return when {
+        full && last.status.partial -> stringResource(R.string.network_last_full_scan_partial, time, count)
+        full -> stringResource(R.string.network_last_full_scan, time, count)
+        last.status.partial -> stringResource(R.string.network_last_scan_partial, time, count)
+        else -> stringResource(R.string.network_last_scan, time, count)
     }
 }
 
@@ -189,8 +209,19 @@ private fun scanSubtitle(scan: ScanState): String {
         ScanStatus.RUNNING -> {
             val stage = when (scan.stage) {
                 "discovery" -> stringResource(R.string.scan_stage_discovery)
-                "discovery_retry" -> stringResource(R.string.scan_stage_retry)
+                "discovery_retry" -> if (scan.pass != null && scan.passes != null && scan.passes > 1) {
+                    stringResource(R.string.scan_stage_retry_pass, scan.pass, scan.passes)
+                } else {
+                    stringResource(R.string.scan_stage_retry)
+                }
                 "rtt" -> stringResource(R.string.scan_stage_rtt)
+                "wake" -> stringResource(R.string.scan_stage_wake)
+                "rdns" -> stringResource(R.string.scan_stage_rdns)
+                "mdns" -> stringResource(R.string.scan_stage_mdns)
+                "netbios" -> stringResource(R.string.scan_stage_netbios)
+                "ssdp" -> stringResource(R.string.scan_stage_ssdp)
+                "upnp" -> stringResource(R.string.scan_stage_upnp)
+                "wsd" -> stringResource(R.string.scan_stage_wsd)
                 null -> stringResource(R.string.scan_running)
                 else -> scan.stage
             }
@@ -285,12 +316,12 @@ private fun SelfRow(wifi: WifiInfo, vendor: String?) {
 private fun DeviceRow(item: DeviceItem, onClick: () -> Unit) {
     val d = item.device
     DeviceListRow(
-        icon = DeviceType.of(d.userType)?.icon ?: TypeIcons.unknown,
+        icon = item.listIcon(),
         ip = d.currentIp,
         isNew = item.presence == Presence.NEW,
         mac = d.mac,
         random = item.randomMac,
-        name = d.userName,
+        name = item.shownName,
         vendor = item.vendor,
         dimmed = item.presence != Presence.FOUND && item.presence != Presence.NEW,
         highlight = false,

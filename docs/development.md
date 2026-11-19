@@ -4,10 +4,10 @@
 
 ```
 nodemcu/   прошивка ESP8266 (PlatformIO, Arduino core 3.1.2)
-  lib/netcore/   чистая логика: разбор строк, очередь событий, подсеть (unit-тесты на Mac)
-  src/           UART-протокол, Wi-Fi, ARP/ICMP, сканер
+  lib/netcore/   чистая логика: разбор строк, очередь событий, подсеть, DNS/mDNS, NBSTAT, SSDP, потоковый XML (unit-тесты на Mac)
+  src/           UART-протокол, Wi-Fi, ARP/ICMP, сканер, Enricher (rDNS, mDNS, NetBIOS, SSDP/UPnP, WS-Discovery)
 android/   приложение (Kotlin, Compose, AGP 9.3.1, Gradle 9.7.1)
-  data/          Room (история сетей, устройства, сканы), ScanRecorder, OUI-база; схема — app/schemas
+  data/          Room (история сетей, устройства, сканы, имена/сервисы/атрибуты), ScanRecorder, OUI-база, распознавание; схема — app/schemas
   ui/            экраны (Navigation Compose): главный (плата, Wi-Fi, история сетей), «Сети Wi-Fi», экран сети, карточка устройства
 tools/     nmcu.py — хост-клиент протокола для проверки платы с компьютера
 ```
@@ -38,7 +38,7 @@ python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements
 tools/.venv/bin/python tools/nmcu.py hello
 ```
 
-`status`, `scan [--cancel-after N]`, `wifiscan [--cancel]`, `raw '<json>'`, `monitor` — короткие команды. Для Wi-Fi используйте `session --fifo <путь>`: SSID и пароль вводятся в терминале (пароль скрыт и не пишется в лог `--log`), дальше команды `scan`, `scan 2`, `wifiscan`, `status`, `wifi`, `raw <json>`, `quit` пишутся построчно в FIFO.
+`status`, `scan [--cancel-after N] [--full] [--hint IP[/MAC]] [--cancel-stage ЭТАП]`, `wifiscan [--cancel]`, `raw '<json>'`, `monitor` — короткие команды. Для Wi-Fi используйте `session --fifo <путь>` (`--log` указывается до `session`): SSID и пароль вводятся в терминале (пароль скрыт и не пишется в лог), дальше команды `scan`, `scan 2`, `scan full`, `scan full hint=192.168.0.250/66:00:00:00:00:01 stage=mdns`, `wifiscan`, `status`, `wifi`, `raw <json>`, `quit` пишутся построчно в FIFO. Итог скана печатает наблюдения `device_info` по источникам и `done.stats`.
 
 ## Android
 
@@ -57,6 +57,10 @@ adb logcat -v time NodeMcuBoard:D AndroidRuntime:E '*:S'
 ```
 
 Телефон удобно подключать к компьютеру по adb через Wi-Fi: USB-порт остаётся свободным для OTG к плате. Выбор «Разрешать всегда» в диалоге USB запоминает приложение по умолчанию для платы; сбросить его можно в «Настройки приложения → Открывать по умолчанию» или переустановкой.
+
+## Правила распознавания
+
+Тип и модель устройства определяются локально по `android/app/src/main/assets/recognition_rules.json` (формат — `scanning.md` §8). Правило добавляется в файл; порядок важен только при равной уверенности. Unit-тест `RecognitionTest` проверяет, что файл разбирается, `id` уникальны, а `type` — из списка `DeviceType`.
 
 ## OUI-база
 

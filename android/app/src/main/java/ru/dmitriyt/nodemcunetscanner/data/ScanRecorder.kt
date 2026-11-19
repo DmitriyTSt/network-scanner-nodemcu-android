@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.session.BoardSession.ScanEvent
+import ru.dmitriyt.nodemcunetscanner.session.ScanMode
 import ru.dmitriyt.nodemcunetscanner.session.ScanStatus
 
 /**
@@ -37,14 +38,31 @@ class ScanRecorder(
         when (ev) {
             is ScanEvent.Started -> {
                 val networkId = dao.ensureNetwork(ev.ssid, ev.subnet)
+                if (ev.gateway != null) dao.setGateway(networkId, ev.gateway)
+                val mode = if (ev.mode == ScanMode.FULL) ScanRecordMode.FULL else ScanRecordMode.QUICK
                 val scanId = dao.insertScan(
-                    ScanEntity(networkId = networkId, requestId = ev.requestId, startedAt = ev.at, status = ScanRecordStatus.RUNNING),
+                    ScanEntity(
+                        networkId = networkId,
+                        requestId = ev.requestId,
+                        startedAt = ev.at,
+                        status = ScanRecordStatus.RUNNING,
+                        mode = mode,
+                    ),
                 )
                 active[ev.requestId] = Active(scanId, networkId)
             }
             is ScanEvent.Device -> {
                 val a = active[ev.requestId] ?: return
                 dao.recordFound(a.networkId, a.scanId, ev.mac, ev.ip, ev.rttMs, ev.at)
+            }
+            is ScanEvent.Info -> {
+                val a = active[ev.requestId] ?: return
+                val e = EnrichmentParser.parse(ev.source, ev.fields)
+                if (e.isEmpty) {
+                    dao.recordFound(a.networkId, a.scanId, ev.mac, ev.ip, null, ev.at)
+                } else {
+                    dao.recordInfo(a.networkId, a.scanId, ev.mac, ev.ip, ev.source, e, ev.at)
+                }
             }
             is ScanEvent.Finished -> {
                 val a = active.remove(ev.requestId) ?: return

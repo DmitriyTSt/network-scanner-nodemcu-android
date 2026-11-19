@@ -52,11 +52,14 @@ interface HistoryDao {
     @Query("SELECT * FROM network WHERE id = :id")
     fun observeNetwork(id: Long): Flow<NetworkEntity?>
 
+    @Query("UPDATE network SET gateway = :gateway WHERE id = :id")
+    suspend fun setGateway(id: Long, gateway: String?)
+
     @Query(
         """
         SELECT n.id AS id, n.ssid AS ssid, n.subnet AS subnet,
                (SELECT COUNT(*) FROM device d WHERE d.networkId = n.id) AS deviceCount,
-               s.startedAt AS lastScanAt, s.status AS lastScanStatus
+               s.startedAt AS lastScanAt, s.status AS lastScanStatus, s.mode AS lastScanMode
         FROM network n
         JOIN scan s ON s.id = (
             SELECT s2.id FROM scan s2 WHERE s2.networkId = n.id ORDER BY s2.startedAt DESC, s2.id DESC LIMIT 1
@@ -100,6 +103,10 @@ interface HistoryDao {
 
     @Query("SELECT * FROM device WHERE networkId = :networkId AND mac IS NULL AND currentIp = :ip LIMIT 1")
     suspend fun findMacLessByIp(networkId: Long, ip: String): DeviceEntity?
+
+    @Query("SELECT * FROM device WHERE networkId = :networkId AND currentIp = :ip ORDER BY lastSeenAt DESC, id DESC LIMIT 1")
+    suspend fun findByIp(networkId: Long, ip: String): DeviceEntity?
+
 
     @Insert
     suspend fun insertDevice(device: DeviceEntity): Long
@@ -148,6 +155,35 @@ interface HistoryDao {
     @Query("UPDATE ip_history SET lastSeenAt = :at WHERE id = :id")
     suspend fun touchIp(id: Long, at: Long)
 
+    // ---- имена, сервисы, атрибуты ----
+
+    @Query("SELECT n.* FROM device_name n JOIN device d ON d.id = n.deviceId WHERE d.networkId = :networkId")
+    fun observeNames(networkId: Long): Flow<List<DeviceNameEntity>>
+
+    @Query("SELECT s.* FROM device_service s JOIN device d ON d.id = s.deviceId WHERE d.networkId = :networkId")
+    fun observeServices(networkId: Long): Flow<List<DeviceServiceEntity>>
+
+    @Query("SELECT a.* FROM device_attr a JOIN device d ON d.id = a.deviceId WHERE d.networkId = :networkId")
+    fun observeAttrs(networkId: Long): Flow<List<DeviceAttrEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertName(name: DeviceNameEntity): Long
+
+    @Query("UPDATE device_name SET lastSeenAt = :at, kind = :kind WHERE deviceId = :deviceId AND source = :source AND value = :value")
+    suspend fun touchName(deviceId: Long, source: String, value: String, kind: String, at: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertService(service: DeviceServiceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertService(service: DeviceServiceEntity): Long
+
+    @Query("UPDATE device_service SET lastSeenAt = :at WHERE deviceId = :deviceId AND source = :source AND type = :type AND name = :name")
+    suspend fun touchService(deviceId: Long, source: String, type: String, name: String, at: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAttr(attr: DeviceAttrEntity)
+
     // ---- объединение ----
 
     @Query("UPDATE OR IGNORE observation SET deviceId = :to WHERE deviceId = :from")
@@ -159,6 +195,26 @@ interface HistoryDao {
     @Query("UPDATE device_mac SET deviceId = :to WHERE deviceId = :from")
     suspend fun moveMacs(from: Long, to: Long)
 
+    // Совпавшие строки остаются у удаляемой записи и уходят каскадом.
+    @Query("UPDATE OR IGNORE device_name SET deviceId = :to WHERE deviceId = :from")
+    suspend fun moveNames(from: Long, to: Long)
+
+    @Query("UPDATE OR IGNORE device_service SET deviceId = :to WHERE deviceId = :from")
+    suspend fun moveServices(from: Long, to: Long)
+
+    // У выжившей записи атрибут с тем же источником и ключом не перезаписывается.
+    @Query("UPDATE OR IGNORE device_attr SET deviceId = :to WHERE deviceId = :from")
+    suspend fun moveAttrs(from: Long, to: Long)
+
+    private suspend fun moveAll(from: Long, to: Long) {
+        moveObservations(from, to)
+        moveIpHistory(from, to)
+        moveMacs(from, to)
+        moveNames(from, to)
+        moveServices(from, to)
+        moveAttrs(from, to)
+    }
+
     // ---- составные операции ----
 
     /**
@@ -167,7 +223,27 @@ interface HistoryDao {
      */
     @Transaction
     suspend fun recordFound(networkId: Long, scanId: Long, mac: String?, ip: String, rttMs: Double?, now: Long): Long {
-        val existing = if (mac != null) findByMac(networkId, mac) else findMacLessByIp(networkId, ip)
+        var existing: DeviceEntity?
+        if (mac != null) {
+            existing = findByMac(networkId, mac)
+            // Запись без MAC с этим IP, заведённая в этом же скане по ответу на multicast раньше ARP.
+            val orphan = findMacLessByIp(networkId, ip)
+            val seen = orphan != null && getObservation(scanId, orphan.id) != null
+            when (HistoryMerger.orphanAction(existing?.id, orphan?.id, seen)) {
+                HistoryMerger.OrphanAction.ADOPT -> {
+                    existing = orphan
+                    insertMac(DeviceMacEntity(networkId, mac, orphan!!.id))
+                }
+                HistoryMerger.OrphanAction.ABSORB -> {
+                    moveAll(orphan!!.id, existing!!.id)
+                    deleteDevice(orphan.id)
+                }
+                HistoryMerger.OrphanAction.NONE -> Unit
+            }
+        } else {
+            // Без MAC (имя пришло раньше ARP): сначала устройство без MAC, затем любое с этим IP.
+            existing = findMacLessByIp(networkId, ip) ?: findByIp(networkId, ip)
+        }
         val deviceId: Long
         if (existing == null) {
             deviceId = insertDevice(HistoryMerger.newDevice(networkId, scanId, mac, ip, now))
@@ -203,11 +279,26 @@ interface HistoryDao {
         val a = getDevice(aId) ?: return null
         val b = getDevice(bId) ?: return null
         val (keep, gone) = HistoryMerger.merge(a, b)
-        moveObservations(gone.id, keep.id)
-        moveIpHistory(gone.id, keep.id)
-        moveMacs(gone.id, keep.id)
+        moveAll(gone.id, keep.id)
         deleteDevice(gone.id)
         updateDevice(keep)
         return keep.id
+    }
+
+    /** Имена, сервисы и атрибуты из одного `device_info`; устройство отмечается найденным в скане. */
+    @Transaction
+    suspend fun recordInfo(networkId: Long, scanId: Long, mac: String?, ip: String, source: String, e: Enrichment, now: Long): Long {
+        val deviceId = recordFound(networkId, scanId, mac, ip, null, now)
+        e.names.forEach { n ->
+            val row = DeviceNameEntity(deviceId, source, n.kind, n.value, now, now)
+            if (insertName(row) == -1L) touchName(deviceId, source, n.value, n.kind, now)
+        }
+        e.services.forEach { s ->
+            val row = DeviceServiceEntity(deviceId, source, s.type, s.name, s.port, now)
+            // Без порта (только PTR) известный порт не затирается.
+            if (s.port != null) upsertService(row) else if (insertService(row) == -1L) touchService(deviceId, source, s.type, s.name, now)
+        }
+        e.attrs.forEach { a -> upsertAttr(DeviceAttrEntity(deviceId, source, a.key, a.value, now)) }
+        return deviceId
     }
 }

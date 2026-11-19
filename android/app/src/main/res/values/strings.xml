@@ -86,6 +86,18 @@
     <string name="scan_stage_retry">Повторный ARP</string>
     <string name="scan_stage_rtt">ICMP: время отклика</string>
     <string name="scan_progress">%1$s: %2$d из %3$d</string>
+    <string name="scan_stage_retry_pass">Повторный ARP (проход %1$d из %2$d)</string>
+    <string name="scan_stage_wake">Проверка известных устройств</string>
+    <string name="scan_stage_rdns">Имена DNS</string>
+    <string name="scan_stage_mdns">mDNS/Bonjour</string>
+    <string name="scan_stage_netbios">NetBIOS</string>
+    <string name="scan_stage_ssdp">SSDP</string>
+    <string name="scan_stage_upnp">Описания UPnP</string>
+    <string name="scan_stage_wsd">WS-Discovery</string>
+    <string name="action_full_scan">Полный скан</string>
+    <string name="full_scan_offer">Дополнить: полный скан (имена, модели, сервисы)</string>
+    <string name="full_scan_hint">Полный скан дольше: повторные проходы для спящих устройств и опрос mDNS, NetBIOS, UPnP и WS-Discovery. Порты не сканируются.</string>
+    <string name="scan_mode_full">полный</string>
     <string name="scan_large_subnet_title">Большая подсеть</string>
     <string name="scan_large_subnet_text">В подсети %1$d адресов. Сканирование займёт больше времени и создаст больше трафика. Продолжить?</string>
     <string name="action_continue">Продолжить</string>
@@ -103,6 +115,8 @@
     <string name="network_never_scanned">Сеть ещё не сканировалась</string>
     <string name="network_last_scan">Последний скан: %1$s · устройств: %2$d</string>
     <string name="network_last_scan_partial">Последний скан: %1$s · устройств: %2$d (неполный)</string>
+    <string name="network_last_full_scan">Последний полный скан: %1$s · устройств: %2$d</string>
+    <string name="network_last_full_scan_partial">Последний полный скан: %1$s · устройств: %2$d (неполный)</string>
     <string name="network_offline_hint">Чтобы просканировать сеть снова, подключите плату к «%1$s».</string>
 
     <!-- Устройство -->
@@ -142,6 +156,42 @@
     <string name="action_edit">Изменить</string>
     <string name="action_save">Сохранить</string>
     <string name="edit_device_title">Данные устройства</string>
+
+    <!-- Распознавание, имена, сервисы (этап 3) -->
+    <string name="recognition_title">Распознавание</string>
+    <string name="recognition_high">%1$s</string>
+    <string name="recognition_medium">Вероятно, %1$s</string>
+    <string name="recognition_low">Возможно, %1$s</string>
+    <string name="recognition_none">Тип не распознан: устройство не сообщило достаточно сведений.</string>
+    <string name="recognition_user_type">Тип задан вами: %1$s</string>
+    <string name="recognition_auto_note">Автоматически: %1$s</string>
+    <string name="recognition_model">Модель: %1$s</string>
+    <string name="recognition_reasons">Признаки:</string>
+    <string name="confidence_high">высокая уверенность</string>
+    <string name="confidence_medium">средняя уверенность</string>
+    <string name="confidence_low">низкая уверенность</string>
+    <string name="names_title">Сетевые имена</string>
+    <string name="names_empty">Устройство не сообщило имя. Можно задать своё через «Изменить».</string>
+    <string name="names_full_scan_hint">Больше имён может найти полный скан.</string>
+    <string name="action_use_name">Сделать именем</string>
+    <string name="name_in_use">используется</string>
+    <string name="services_title">Сервисы</string>
+    <string name="details_title">Сведения от устройства</string>
+    <string name="source_dns">DNS</string>
+    <string name="source_mdns">mDNS</string>
+    <string name="source_netbios">NetBIOS</string>
+    <string name="source_ssdp">SSDP</string>
+    <string name="source_upnp">UPnP</string>
+    <string name="source_wsd">WS-Discovery</string>
+    <string name="attr_manufacturer">Производитель</string>
+    <string name="attr_model">Модель</string>
+    <string name="attr_model_number">Номер модели</string>
+    <string name="attr_model_description">Описание</string>
+    <string name="attr_device_type">Тип устройства</string>
+    <string name="attr_server">Сервер</string>
+    <string name="attr_workgroup">Рабочая группа</string>
+    <string name="attr_wsd_types">Типы WSD</string>
+    <string name="service_port">порт %1$d</string>
 
     <!-- Ping -->
     <string name="ping_title">Ping</string>

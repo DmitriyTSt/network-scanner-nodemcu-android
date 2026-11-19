@@ -75,6 +75,8 @@ object ProtocolCodec {
             stage = d.string("stage") ?: "",
             completed = d.int("completed"),
             total = d.int("total"),
+            pass = d.int("pass"),
+            passes = d.int("passes"),
         )
         "device_found" -> BoardEvent.DeviceFound(
             id = id,

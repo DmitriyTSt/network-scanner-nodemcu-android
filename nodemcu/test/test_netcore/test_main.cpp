@@ -258,6 +258,8 @@ void test_tenths_rounding_and_format() {
   TEST_ASSERT_EQUAL_STRING("", buf);
 }
 
+void runEnrichTests();
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_line_basic_and_crlf);
@@ -278,5 +280,6 @@ int main(int, char**) {
   RUN_TEST(test_ping_stats_loss_rounding_and_empty);
   RUN_TEST(test_ping_stats_reset_clears_minmax);
   RUN_TEST(test_tenths_rounding_and_format);
+  runEnrichTests();
   return UNITY_END();
 }

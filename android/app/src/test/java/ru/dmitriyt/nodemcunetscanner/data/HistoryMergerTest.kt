@@ -139,4 +139,13 @@ class HistoryMergerTest {
         assertEquals("10.0.0.0/22", subnetOf("10.0.3.7", "255.255.252.0"))
         assertNull(subnetOf("bad", "255.255.255.0"))
     }
+
+    @Test
+    fun `orphan without mac is adopted or absorbed only when seen in this scan`() {
+        assertEquals(HistoryMerger.OrphanAction.ADOPT, HistoryMerger.orphanAction(null, 5, true))
+        assertEquals(HistoryMerger.OrphanAction.ABSORB, HistoryMerger.orphanAction(3, 5, true))
+        assertEquals(HistoryMerger.OrphanAction.NONE, HistoryMerger.orphanAction(3, 5, false))
+        assertEquals(HistoryMerger.OrphanAction.NONE, HistoryMerger.orphanAction(5, 5, true))
+        assertEquals(HistoryMerger.OrphanAction.NONE, HistoryMerger.orphanAction(null, null, false))
+    }
 }

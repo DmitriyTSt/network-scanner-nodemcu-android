@@ -19,8 +19,8 @@ void formatMac(const uint8_t* m, char* out) {
 
 }  // namespace
 
-bool Scanner::start(const char* id, struct netif* nif, uint32_t self_ip, uint32_t mask, const char** code,
-                    const char** message) {
+bool Scanner::start(const char* id, struct netif* nif, uint32_t self_ip, uint32_t mask, bool full,
+                    const Hint* hints, uint8_t hint_count, const char** code, const char** message) {
   netcore::Subnet s;
   if (!netcore::Subnet::fromIpMask(self_ip, mask, &s)) {
     *code = "SUBNET_UNSUPPORTED";
@@ -31,6 +31,18 @@ bool Scanner::start(const char* id, struct netif* nif, uint32_t self_ip, uint32_
     *code = "SUBNET_TOO_LARGE";
     *message = "Subnet is larger than the supported scan limit";
     return false;
+  }
+  if (hint_count > cfg::kMaxHints) {
+    *code = "INVALID_ARGUMENT";
+    *message = "Too many hints";
+    return false;
+  }
+  for (uint8_t i = 0; i < hint_count; i++) {
+    if (!s.contains(hints[i].ip)) {
+      *code = "INVALID_ARGUMENT";
+      *message = "Hint address is outside the subnet";
+      return false;
+    }
   }
   if (nif == nullptr) {
     *code = "NOT_READY";
@@ -48,8 +60,16 @@ bool Scanner::start(const char* id, struct netif* nif, uint32_t self_ip, uint32_
   self_ip_ = self_ip;
   subnet_ = s;
   found_.reset(s.host_count);
+  full_ = full;
   arp_index_ = retry_index_ = retry_total_ = retry_done_ = 0;
   retry_pass_ = 0;
+  retry_passes_ = full ? cfg::kFullRetryPasses : cfg::kArpRetryPasses;
+  hint_count_ = full ? hint_count : 0;
+  for (uint8_t i = 0; i < hint_count_; i++) hints_[i] = hints[i];
+  wake_round_ = 0;
+  wake_found_ = 0;
+  late_found_ = 0;
+  noted_.clear();
   tracked_count_ = icmp_next_ = icmp_done_ = icmp_replies_ = 0;
   memset(pending_, 0, sizeof(pending_));
   last_progress_ms_ = 0;
@@ -63,9 +83,22 @@ bool Scanner::start(const char* id, struct netif* nif, uint32_t self_ip, uint32_
 }
 
 void Scanner::stop() {
+  enricher_.stop();
   arp::setCapture(false);
   icmp::end();
   state_ = State::Idle;
+}
+
+const uint8_t* Scanner::macFor(uint32_t ip) const {
+  for (uint16_t i = 0; i < tracked_count_; i++) {
+    if (tracked_[i].ip == ip) return tracked_[i].mac;
+  }
+  return nullptr;
+}
+
+void Scanner::noteUnknown(uint32_t ip) {
+  if (!subnet_.contains(ip) || ip == self_ip_ || isFound(ip)) return;
+  if (noted_.insert(ip)) arp::sendRequest(nif_, ip);
 }
 
 bool Scanner::nextUnfound(uint32_t* index) {
@@ -85,6 +118,10 @@ void Scanner::progress(Output& out, const char* stage, uint32_t completed, uint3
   d["stage"] = stage;
   d["completed"] = completed;
   d["total"] = total;
+  if (stage != nullptr && strcmp(stage, "discovery_retry") == 0) {
+    d["pass"] = retry_pass_ + 1;
+    d["passes"] = retry_passes_;
+  }
   // progress можно пропустить при нехватке места — устройства важнее.
   if (out.event("progress", id_, d.as<JsonVariantConst>(), false)) {
     last_progress_ms_ = now;
@@ -99,6 +136,10 @@ bool Scanner::drainArp(Output& out) {
     uint32_t idx = subnet_.indexOf(o.ip);
     if (!found_.set(idx)) continue;
     if (!o.reply) passive_found_++;
+    if (state_ == State::Wake || state_ == State::WakeWait) wake_found_++;
+    if (state_ == State::Icmp || state_ == State::Enrich || state_ == State::Wake || state_ == State::WakeWait) {
+      late_found_++;
+    }
     if (tracked_count_ < cfg::kMaxTrackedDevices) {
       Tracked& t = tracked_[tracked_count_++];
       t.ip = o.ip;
@@ -178,18 +219,53 @@ Scanner::Status Scanner::step(Output& out, const char** code, const char** messa
       if (state_ == State::RetryWait) retry_pass_++;
       uint32_t self_in = subnet_.contains(self_ip_) ? 1 : 0;
       uint32_t missing = total - found_.count() - self_in;
-      if (retry_pass_ < cfg::kArpRetryPasses && missing > 0) {
-        state_ = State::RetryPass;
+      if (retry_pass_ < retry_passes_ && missing > 0) {
+        // Полный режим даёт спящим устройствам время проснуться между проходами.
+        state_ = full_ ? State::RetryPause : State::RetryPass;
+        wait_started_ms_ = now;
         retry_index_ = 0;
         retry_done_ = 0;
         retry_total_ = missing;
         last_send_ms_ = 0;
+      } else if (hint_count_ > 0) {
+        state_ = State::Wake;
+        wake_round_ = 0;
+        last_send_ms_ = 0;
+        progress(out, "wake", 0, cfg::kWakeRounds, true);
       } else {
         state_ = State::Icmp;
         progress(out, "rtt", 0, tracked_count_, true);
       }
       break;
     }
+    case State::RetryPause:
+      if (now - wait_started_ms_ >= cfg::kFullRetryPauseMs) state_ = State::RetryPass;
+      break;
+    case State::Wake: {
+      if (now - last_send_ms_ < cfg::kWakeIntervalMs) break;
+      last_send_ms_ = now;
+      // Известные по истории узлы, не ответившие на проходы: unicast ARP на их
+      // прежний MAC (доходит до спящего клиента через буфер точки доступа) и broadcast.
+      for (uint8_t i = 0; i < hint_count_; i++) {
+        const Hint& h = hints_[i];
+        if (h.ip == self_ip_ || isFound(h.ip)) continue;
+        if (h.has_mac) arp::sendUnicastRequest(nif_, h.ip, h.mac);
+        arp::sendRequest(nif_, h.ip);
+      }
+      wake_round_++;
+      progress(out, "wake", wake_round_, cfg::kWakeRounds, false);
+      if (wake_round_ >= cfg::kWakeRounds) {
+        state_ = State::WakeWait;
+        wait_started_ms_ = now;
+      }
+      break;
+    }
+    case State::WakeWait:
+      if (now - wait_started_ms_ < cfg::kWakeWaitMs) break;
+      progress(out, "wake", cfg::kWakeRounds, cfg::kWakeRounds, true);
+      state_ = State::Icmp;
+      progress(out, "rtt", 0, tracked_count_, true);
+      break;
     case State::RetryPass: {
       if (now - last_send_ms_ < cfg::kArpIntervalMs) break;
       last_send_ms_ = now;
@@ -243,8 +319,15 @@ Scanner::Status Scanner::step(Output& out, const char** code, const char** messa
       progress(out, "rtt", icmp_done_, tracked_count_, false);
       if (!any_pending && icmp_next_ >= tracked_count_) {
         progress(out, "rtt", icmp_done_, tracked_count_, true);
-        return Status::Done;
+        state_ = State::Enrich;
+        enricher_.begin(this, id_, nif_, self_ip_, full_);
       }
+      break;
+    }
+    case State::Enrich: {
+      Enricher::Status s = enricher_.step(out, code, message);
+      if (s == Enricher::Status::Failed) return Status::Failed;
+      if (s == Enricher::Status::Done) return Status::Done;
       break;
     }
     case State::Idle:
@@ -265,4 +348,12 @@ void Scanner::fillStats(JsonObject o, size_t queue_high_water) const {
   o["icmp_replies"] = icmp_replies_;
   o["queue_high_water"] = queue_high_water;
   o["free_heap"] = ESP.getFreeHeap();
+  o["mode"] = full_ ? "full" : "quick";
+  if (full_) {
+    o["retry_passes"] = retry_passes_;
+    o["hints"] = hint_count_;
+    o["wake_found"] = wake_found_;
+  }
+  o["late_found"] = late_found_;
+  enricher_.fillStats(o);
 }

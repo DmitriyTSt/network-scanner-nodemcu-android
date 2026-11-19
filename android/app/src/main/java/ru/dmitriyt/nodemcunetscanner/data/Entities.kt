@@ -1,5 +1,6 @@
 package ru.dmitriyt.nodemcunetscanner.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -19,6 +20,8 @@ data class NetworkEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val ssid: String,
     val subnet: String,
+    /** Последний известный шлюз: признак «роутер» для распознавания, не часть идентичности сети. */
+    val gateway: String? = null,
 )
 
 /**
@@ -71,7 +74,10 @@ data class ScanEntity(
     val finishedAt: Long? = null,
     val status: ScanRecordStatus,
     val failureCode: String? = null,
+    @ColumnInfo(defaultValue = "QUICK") val mode: ScanRecordMode = ScanRecordMode.QUICK,
 )
+
+enum class ScanRecordMode { QUICK, FULL }
 
 enum class ScanRecordStatus { RUNNING, DONE, CANCELLED, FAILED;
 
@@ -112,6 +118,56 @@ data class IpHistoryEntity(
     val lastSeenAt: Long,
 )
 
+/**
+ * Сетевое имя устройства из одного источника (`dns`, `mdns`, `netbios`, `upnp`, `wsd`).
+ * [kind] — см. [NameKind]. Значения разных источников хранятся параллельно.
+ */
+@Entity(
+    tableName = "device_name",
+    primaryKeys = ["deviceId", "source", "value"],
+    foreignKeys = [ForeignKey(DeviceEntity::class, ["id"], ["deviceId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("deviceId")],
+)
+data class DeviceNameEntity(
+    val deviceId: Long,
+    val source: String,
+    val kind: String,
+    val value: String,
+    val firstSeenAt: Long,
+    val lastSeenAt: Long,
+)
+
+/** Сервис DNS-SD (тип, имя экземпляра, порт). */
+@Entity(
+    tableName = "device_service",
+    primaryKeys = ["deviceId", "source", "type", "name"],
+    foreignKeys = [ForeignKey(DeviceEntity::class, ["id"], ["deviceId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("deviceId")],
+)
+data class DeviceServiceEntity(
+    val deviceId: Long,
+    val source: String,
+    val type: String,
+    val name: String,
+    val port: Int?,
+    val lastSeenAt: Long,
+)
+
+/** Атрибут (производитель, модель, тип UPnP, сервер и т.п.): последнее значение на источник. */
+@Entity(
+    tableName = "device_attr",
+    primaryKeys = ["deviceId", "source", "key"],
+    foreignKeys = [ForeignKey(DeviceEntity::class, ["id"], ["deviceId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("deviceId")],
+)
+data class DeviceAttrEntity(
+    val deviceId: Long,
+    val source: String,
+    val key: String,
+    val value: String,
+    val lastSeenAt: Long,
+)
+
 /** Строка блока «История» на главном экране. */
 data class NetworkSummary(
     val id: Long,
@@ -120,4 +176,5 @@ data class NetworkSummary(
     val deviceCount: Int,
     val lastScanAt: Long?,
     val lastScanStatus: ScanRecordStatus?,
+    val lastScanMode: ScanRecordMode? = null,
 )

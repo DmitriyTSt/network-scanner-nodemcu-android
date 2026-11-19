@@ -45,6 +45,20 @@ object HistoryMerger {
         return merged to gone
     }
 
+    /**
+     * Что делать с записью без MAC (её завела ответившая на multicast нода раньше ARP),
+     * когда пришло наблюдение того же IP с MAC в этом же скане:
+     * нет устройства с этим MAC — записи присваивается MAC; есть — запись поглощается им.
+     */
+    enum class OrphanAction { NONE, ADOPT, ABSORB }
+
+    fun orphanAction(byMacId: Long?, orphanId: Long?, orphanSeenInScan: Boolean): OrphanAction = when {
+        orphanId == null || !orphanSeenInScan -> OrphanAction.NONE
+        byMacId == null -> OrphanAction.ADOPT
+        byMacId != orphanId -> OrphanAction.ABSORB
+        else -> OrphanAction.NONE
+    }
+
     /** Статус устройства относительно последнего (или идущего) скана сети. */
     enum class Presence {
         /** Найдено в последнем скане. */

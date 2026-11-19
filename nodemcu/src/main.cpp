@@ -1,5 +1,5 @@
 // Прошивка NodeMCU для network-scanner: USB JSON Lines (docs/protocol.md).
-// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick), ping_start, cancel.
+// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick|full), ping_start, cancel.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -85,6 +85,9 @@ void cmdHello(const char* id, JsonObjectConst data) {
   JsonArray caps = d["capabilities"].to<JsonArray>();
   caps.add("wifi_scan");
   caps.add("ping");
+  caps.add("scan_full");
+  caps.add("rdns");
+  caps.add("scan_hints");
   result(id, d.as<JsonVariantConst>());
 }
 
@@ -136,9 +139,36 @@ void cmdWifiScan(const char* id) {
 
 void cmdScanStart(const char* id, JsonObjectConst data) {
   const char* mode = data["mode"] | "";
-  if (strcmp(mode, "quick") != 0) {
-    out.error(id, "INVALID_ARGUMENT", "Only mode=quick is supported by this firmware", false);
+  bool full = strcmp(mode, "full") == 0;
+  if (!full && strcmp(mode, "quick") != 0) {
+    out.error(id, "INVALID_ARGUMENT", "mode must be quick or full", false);
     return;
+  }
+  // hints: [{"ip":"a.b.c.d","mac":"aa:bb:.."}] — известные устройства для «пробуждения».
+  static Scanner::Hint hints[cfg::kMaxHints];
+  uint8_t hint_count = 0;
+  JsonVariantConst hv = data["hints"];
+  if (!hv.isNull()) {
+    if (!full || !hv.is<JsonArrayConst>() || hv.as<JsonArrayConst>().size() > cfg::kMaxHints) {
+      out.error(id, "INVALID_ARGUMENT", "hints must be an array of up to 32 objects (mode=full only)", false);
+      return;
+    }
+    for (JsonVariantConst h : hv.as<JsonArrayConst>()) {
+      Scanner::Hint& dst = hints[hint_count];
+      const char* ip = h["ip"].is<const char*>() ? h["ip"].as<const char*>() : nullptr;
+      JsonVariantConst mac = h["mac"];
+      bool ok = ip != nullptr && netcore::parseIpv4(ip, &dst.ip);
+      dst.has_mac = false;
+      if (ok && !mac.isNull()) {
+        ok = mac.is<const char*>() && netcore::parseMac(mac.as<const char*>(), dst.mac);
+        dst.has_mac = ok;
+      }
+      if (!ok) {
+        out.error(id, "INVALID_ARGUMENT", "hint must have ip and optional mac", false);
+        return;
+      }
+      hint_count++;
+    }
   }
   if (!wifi.connected()) {
     out.error(id, "NOT_READY", "Wi-Fi is not connected", true);
@@ -148,7 +178,7 @@ void cmdScanStart(const char* id, JsonObjectConst data) {
   const char* message = nullptr;
   uint32_t ip = __builtin_bswap32(uint32_t(WiFi.localIP()));
   uint32_t mask = __builtin_bswap32(uint32_t(WiFi.subnetMask()));
-  if (!scanner.start(id, wifi.staNetif(), ip, mask, &code, &message)) {
+  if (!scanner.start(id, wifi.staNetif(), ip, mask, full, hints, hint_count, &code, &message)) {
     out.error(id, code, message, false);
     return;
   }
