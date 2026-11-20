@@ -159,8 +159,10 @@ fun NetworkScreen(
                         is ListRow.Device -> DeviceRow(row.item, divider, onClick = { onOpenDevice(row.item.device.id) })
                     }
                 }
-                item(key = "hint") {
-                    val last = snapshot?.lastScan
+                // Подсказку — только после загрузки: иначе она одна в списке, LazyColumn запоминает её как
+                // первый видимый элемент и после прихода устройств уезжает к ней, в конец списка.
+                if (snapshot != null) item(key = "hint") {
+                    val last = snapshot.lastScan
                     val hint = when {
                         last == null -> null
                         last.status.partial -> stringResource(R.string.scan_partial_hint)
