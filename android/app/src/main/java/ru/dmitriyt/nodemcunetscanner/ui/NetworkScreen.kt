@@ -1,5 +1,7 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
@@ -22,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -30,6 +33,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,17 +148,15 @@ fun NetworkScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 12.dp,
+                    top = 4.dp,
                     bottom = padding.calculateBottomPadding() + 16.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(rows, key = { it.key }) { row ->
+                itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
+                    val divider = index > 0
                     when (row) {
-                        is ListRow.Self -> SelfRow(row.wifi, row.vendor)
-                        is ListRow.Device -> DeviceRow(row.item, onClick = { onOpenDevice(row.item.device.id) })
+                        is ListRow.Self -> SelfRow(row.wifi, row.vendor, divider)
+                        is ListRow.Device -> DeviceRow(row.item, divider, onClick = { onOpenDevice(row.item.device.id) })
                     }
                 }
                 item(key = "hint") {
@@ -165,7 +166,7 @@ fun NetworkScreen(
                         last.status.partial -> stringResource(R.string.scan_partial_hint)
                         else -> stringResource(R.string.scan_empty_hint)
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
                         // После быстрого скана предлагаем дополнить карточки полным.
                         if (canFull && !running && last != null && last.mode == ScanRecordMode.QUICK && last.status != ScanRecordStatus.RUNNING) {
                             TextButton(onClick = onFullScan, enabled = state.phase == Phase.READY, contentPadding = PaddingValues(0.dp)) {
@@ -297,8 +298,9 @@ private sealed interface ListRow {
 }
 
 @Composable
-private fun SelfRow(wifi: WifiInfo, vendor: String?) {
+private fun SelfRow(wifi: WifiInfo, vendor: String?, divider: Boolean) {
     DeviceListRow(
+        divider = divider,
         icon = TypeIcons.board,
         ip = wifi.ip,
         isNew = false,
@@ -313,9 +315,10 @@ private fun SelfRow(wifi: WifiInfo, vendor: String?) {
 }
 
 @Composable
-private fun DeviceRow(item: DeviceItem, onClick: () -> Unit) {
+private fun DeviceRow(item: DeviceItem, divider: Boolean, onClick: () -> Unit) {
     val d = item.device
     DeviceListRow(
+        divider = divider,
         icon = item.listIcon(),
         ip = d.currentIp,
         isNew = item.presence == Presence.NEW,
@@ -330,11 +333,12 @@ private fun DeviceRow(item: DeviceItem, onClick: () -> Unit) {
 }
 
 /**
- * Строка как в Fing: слева иконка типа; в центре IP (+ new) и MAC (+ random);
- * справа имя и производитель. Не найденные в последнем скане — блёклые.
+ * Строка плоского списка как в Fing: слева иконка типа; в центре IP (+ new) и MAC (+ random);
+ * справа имя и производитель. Не найденные в последнем скане — блёклые; плата подсвечена фоном.
  */
 @Composable
 private fun DeviceListRow(
+    divider: Boolean,
     icon: ImageVector,
     ip: String,
     isNew: Boolean,
@@ -346,57 +350,62 @@ private fun DeviceListRow(
     highlight: Boolean,
     onClick: (() -> Unit)?,
 ) {
-    val colors = CardDefaults.cardColors(
-        containerColor = if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-    )
-    // Card(onClick) клипует рипл формой карточки (Modifier.clickable рисовал бы прямоугольный).
-    val content: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .alpha(if (dimmed) 0.45f else 1f),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(12.dp))
-            // Обе колонки — всегда две строки: отсутствующая остаётся пустой, остальные не сдвигаются.
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(ip, fontWeight = FontWeight.SemiBold)
-                    if (isNew) Badge(stringResource(R.string.device_new))
+    val scheme = MaterialTheme.colorScheme
+    val contentColor = if (highlight) scheme.onPrimaryContainer else scheme.onSurface
+    // MAC и производитель — один приглушённый цвет, чтобы не спорить с IP и именем.
+    val secondary = (if (highlight) scheme.onPrimaryContainer else scheme.onSurfaceVariant).copy(alpha = 0.75f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (highlight) Modifier.background(scheme.primaryContainer) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        // Разделитель начинается после иконки (16 отступ + 28 иконка + 12 зазор).
+        if (divider) HorizontalDivider(modifier = Modifier.padding(start = 56.dp), color = scheme.outlineVariant)
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .alpha(if (dimmed) 0.45f else 1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(12.dp))
+                // Обе колонки — всегда две строки: отсутствующая остаётся пустой, остальные не сдвигаются.
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(ip, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        if (isNew) Badge(stringResource(R.string.device_new))
+                    }
+                    val macText = mac ?: stringResource(R.string.device_no_mac)
+                    Text(
+                        if (random) macText + " " + stringResource(R.string.device_random) else macText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondary,
+                    )
                 }
-                val macText = mac ?: stringResource(R.string.device_no_mac)
-                Text(
-                    if (random) macText + " " + stringResource(R.string.device_random) else macText,
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(
-                    name?.takeIf { it.isNotBlank() } ?: "",
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                )
-                Text(
-                    vendor ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                )
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text(
+                        name?.takeIf { it.isNotBlank() } ?: "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                    )
+                    Text(
+                        vendor ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                    )
+                }
             }
         }
-    }
-    if (onClick != null) {
-        Card(onClick = onClick, colors = colors, modifier = Modifier.fillMaxWidth()) { content() }
-    } else {
-        Card(colors = colors, modifier = Modifier.fillMaxWidth()) { content() }
     }
 }
 
