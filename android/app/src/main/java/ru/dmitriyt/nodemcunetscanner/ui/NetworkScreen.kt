@@ -1,5 +1,6 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,9 +18,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,13 +32,13 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +95,13 @@ fun NetworkScreen(
     val here = state.isOn(network)
     val canFull = here && state.board?.canFullScan == true
 
+    // После быстрого скана предлагаем дополнить карточки полным. «Скрыть» действует до следующего скана:
+    // новая запись скана — новый ключ, состояние сбрасывается.
+    val last = snapshot?.lastScan
+    var offerDismissed by rememberSaveable(last?.id) { mutableStateOf(false) }
+    val showOffer = canFull && !running && !offerDismissed && last != null &&
+        last.mode == ScanRecordMode.QUICK && last.status != ScanRecordStatus.RUNNING
+
     val rows = buildList {
         if (here) state.wifi?.let { add(ListRow.Self(it, boardVendor)) }
         snapshot?.items?.forEach { add(ListRow.Device(it)) }
@@ -118,11 +126,6 @@ fun NetworkScreen(
                             )
                         }
                     } else if (here) {
-                        if (canFull) {
-                            IconButton(onClick = onFullScan, enabled = state.phase == Phase.READY) {
-                                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.action_full_scan))
-                            }
-                        }
                         IconButton(onClick = onRescan, enabled = state.phase == Phase.READY) {
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.action_scan_again))
                         }
@@ -146,6 +149,16 @@ fun NetworkScreen(
                 }
                 HorizontalDivider()
             }
+            // Карточка — над списком, а не его первым элементом: LazyColumn держит первый видимый элемент,
+            // и вставленная перед ним карточка уехала бы за верхний край.
+            AnimatedVisibility(visible = showOffer) {
+                FullScanOffer(
+                    enabled = state.phase == Phase.READY,
+                    onStart = onFullScan,
+                    onDismiss = { offerDismissed = true },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
@@ -163,24 +176,41 @@ fun NetworkScreen(
                 // Подсказку — только после загрузки: иначе она одна в списке, LazyColumn запоминает её как
                 // первый видимый элемент и после прихода устройств уезжает к ней, в конец списка.
                 if (snapshot != null) item(key = "hint") {
-                    val last = snapshot.lastScan
                     val hint = when {
                         last == null -> null
                         last.status.partial -> stringResource(R.string.scan_partial_hint)
                         else -> stringResource(R.string.scan_empty_hint)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-                        // После быстрого скана предлагаем дополнить карточки полным.
-                        if (canFull && !running && last != null && last.mode == ScanRecordMode.QUICK && last.status != ScanRecordStatus.RUNNING) {
-                            TextButton(onClick = onFullScan, enabled = state.phase == Phase.READY, contentPadding = PaddingValues(0.dp)) {
-                                Text(stringResource(R.string.full_scan_offer))
-                            }
-                            HintText(stringResource(R.string.full_scan_hint))
-                        }
                         if (hint != null) HintText(hint)
                         if (!here && network != null) HintText(stringResource(R.string.network_offline_hint, network.ssid))
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Предложение дополнить быстрый скан полным: что даст и сколько займёт. */
+@Composable
+private fun FullScanOffer(enabled: Boolean, onStart: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+    ) {
+        Row(modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 4.dp, bottom = 8.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.full_scan_card_title), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.full_scan_card_text), style = MaterialTheme.typography.bodySmall)
+                Button(onClick = onStart, enabled = enabled, modifier = Modifier.padding(top = 4.dp)) {
+                    Text(stringResource(R.string.action_start))
+                }
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.action_hide))
             }
         }
     }

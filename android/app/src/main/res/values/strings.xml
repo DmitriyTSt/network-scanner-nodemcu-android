@@ -94,9 +94,10 @@
     <string name="scan_stage_ssdp">SSDP</string>
     <string name="scan_stage_upnp">Описания UPnP</string>
     <string name="scan_stage_wsd">WS-Discovery</string>
-    <string name="action_full_scan">Полный скан</string>
-    <string name="full_scan_offer">Дополнить: полный скан (имена, модели, сервисы)</string>
-    <string name="full_scan_hint">Полный скан дольше: повторные проходы для спящих устройств и опрос mDNS, NetBIOS, UPnP и WS-Discovery. Порты не сканируются.</string>
+    <string name="full_scan_card_title">Полный скан · ~30 с</string>
+    <string name="full_scan_card_text">Найдёт больше имён, моделей и сервисов (mDNS, NetBIOS, UPnP, WS-Discovery) и повторно опросит спящие устройства. Порты не сканируются.</string>
+    <string name="action_start">Запустить</string>
+    <string name="action_hide">Скрыть</string>
     <string name="scan_mode_full">полный</string>
     <string name="scan_large_subnet_title">Большая подсеть</string>
     <string name="scan_large_subnet_text">В подсети %1$d адресов. Сканирование займёт больше времени и создаст больше трафика. Продолжить?</string>
