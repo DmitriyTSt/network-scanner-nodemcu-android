@@ -128,14 +128,48 @@ interface HistoryDao {
 
     // ---- наблюдения ----
 
-    @Query("SELECT * FROM observation WHERE scanId = :scanId AND deviceId = :deviceId")
-    suspend fun getObservation(scanId: Long, deviceId: Long): ObservationEntity?
+    @Query("SELECT * FROM observation WHERE scanId = :scanId AND deviceId = :deviceId AND ip = :ip")
+    suspend fun getObservation(scanId: Long, deviceId: Long, ip: String): ObservationEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM observation WHERE scanId = :scanId AND deviceId = :deviceId)")
+    suspend fun isObserved(scanId: Long, deviceId: Long): Boolean
+
+    /** IP, с которыми устройство найдено в скане (у узла с проводом и Wi-Fi их несколько). */
+    @Query("SELECT ip FROM observation WHERE scanId = :scanId AND deviceId = :deviceId")
+    suspend fun observedIps(scanId: Long, deviceId: Long): List<String>
+
+    /**
+     * Скан до [scanId], с которым сравнивается [ip] для истории: последний, где устройство
+     * найдено с этим IP или найдено в полностью завершённом скане. Неполный скан без этого IP
+     * ничего не доказывает и пропускается.
+     */
+    @Query(
+        """
+        SELECT MAX(o.scanId) FROM observation o JOIN scan s ON s.id = o.scanId
+        WHERE o.deviceId = :deviceId AND o.scanId < :scanId AND (o.ip = :ip OR s.status = 'DONE')
+        """,
+    )
+    suspend fun referenceScanOf(deviceId: Long, scanId: Long, ip: String): Long?
+
+    /** Устройство, уже найденное в этом скане с данным IP. */
+    @Query("SELECT d.* FROM device d JOIN observation o ON o.deviceId = d.id WHERE o.scanId = :scanId AND o.ip = :ip LIMIT 1")
+    suspend fun findObservedByIp(scanId: Long, ip: String): DeviceEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertObservation(observation: ObservationEntity)
 
-    @Query("SELECT deviceId FROM observation WHERE scanId = :scanId")
+    @Query("SELECT DISTINCT deviceId FROM observation WHERE scanId = :scanId")
     fun observeFoundIds(scanId: Long): Flow<List<Long>>
+
+    /** Текущие IP устройств сети: адреса из последнего скана, в котором устройство найдено. */
+    @Query(
+        """
+        SELECT o.deviceId AS deviceId, o.ip AS ip FROM observation o JOIN device d ON d.id = o.deviceId
+        WHERE d.networkId = :networkId
+          AND o.scanId = (SELECT MAX(o2.scanId) FROM observation o2 WHERE o2.deviceId = o.deviceId)
+        """,
+    )
+    fun observeCurrentIps(networkId: Long): Flow<List<DeviceIp>>
 
     /** Устройства, хотя бы раз найденные в одном скане с [deviceId] (включая его самого). */
     @Query("SELECT DISTINCT o2.deviceId FROM observation o1 JOIN observation o2 ON o2.scanId = o1.scanId WHERE o1.deviceId = :deviceId")
@@ -146,8 +180,8 @@ interface HistoryDao {
     @Query("SELECT * FROM ip_history WHERE deviceId = :deviceId ORDER BY lastSeenAt DESC, id DESC")
     fun observeIpHistory(deviceId: Long): Flow<List<IpHistoryEntity>>
 
-    @Query("SELECT * FROM ip_history WHERE deviceId = :deviceId ORDER BY lastSeenAt DESC, id DESC LIMIT 1")
-    suspend fun lastIp(deviceId: Long): IpHistoryEntity?
+    @Query("SELECT * FROM ip_history WHERE deviceId = :deviceId AND ip = :ip ORDER BY lastSeenAt DESC, id DESC LIMIT 1")
+    suspend fun lastIpFor(deviceId: Long, ip: String): IpHistoryEntity?
 
     @Insert
     suspend fun insertIp(entry: IpHistoryEntity)
@@ -228,7 +262,7 @@ interface HistoryDao {
             existing = findByMac(networkId, mac)
             // Запись без MAC с этим IP, заведённая в этом же скане по ответу на multicast раньше ARP.
             val orphan = findMacLessByIp(networkId, ip)
-            val seen = orphan != null && getObservation(scanId, orphan.id) != null
+            val seen = orphan != null && isObserved(scanId, orphan.id)
             when (HistoryMerger.orphanAction(existing?.id, orphan?.id, seen)) {
                 HistoryMerger.OrphanAction.ADOPT -> {
                     existing = orphan
@@ -241,8 +275,9 @@ interface HistoryDao {
                 HistoryMerger.OrphanAction.NONE -> Unit
             }
         } else {
-            // Без MAC (имя пришло раньше ARP): сначала устройство без MAC, затем любое с этим IP.
-            existing = findMacLessByIp(networkId, ip) ?: findByIp(networkId, ip)
+            // Без MAC (имя пришло раньше ARP): сначала устройство без MAC, затем найденное с этим IP
+            // в этом скане (второй IP узла не равен currentIp), затем любое с этим IP.
+            existing = findMacLessByIp(networkId, ip) ?: findObservedByIp(scanId, ip) ?: findByIp(networkId, ip)
         }
         val deviceId: Long
         if (existing == null) {
@@ -251,15 +286,19 @@ interface HistoryDao {
             insertIp(IpHistoryEntity(deviceId = deviceId, ip = ip, firstSeenAt = now, lastSeenAt = now))
         } else {
             deviceId = existing.id
-            updateDevice(HistoryMerger.seen(existing, mac, ip, now))
-            val last = lastIp(deviceId)
-            if (last != null && last.ip == ip) {
-                touchIp(last.id, now)
+            val inScan = observedIps(scanId, deviceId)
+            // Несколько IP в одном скане (провод + Wi-Fi): показывается меньший.
+            val shownIp = HistoryMerger.minIp(inScan + ip)
+            updateDevice(HistoryMerger.seen(existing, mac, shownIp, now))
+            val inReference = referenceScanOf(deviceId, scanId, ip)?.let { observedIps(it, deviceId) }.orEmpty()
+            val row = lastIpFor(deviceId, ip)
+            if (row != null && HistoryMerger.extendIpPeriod(ip, inScan, inReference)) {
+                touchIp(row.id, now)
             } else {
                 insertIp(IpHistoryEntity(deviceId = deviceId, ip = ip, firstSeenAt = now, lastSeenAt = now))
             }
         }
-        val previous = getObservation(scanId, deviceId)
+        val previous = getObservation(scanId, deviceId, ip)
         upsertObservation(
             ObservationEntity(
                 scanId = scanId,

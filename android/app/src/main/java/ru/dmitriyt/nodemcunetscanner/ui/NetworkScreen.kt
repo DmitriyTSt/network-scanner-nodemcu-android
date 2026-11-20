@@ -305,6 +305,7 @@ private fun SelfRow(wifi: WifiInfo, vendor: String?, divider: Boolean) {
         divider = divider,
         icon = TypeIcons.board,
         ip = wifi.ip,
+        extraIps = 0,
         isNew = false,
         mac = wifi.boardMac?.lowercase(),
         random = false,
@@ -323,6 +324,7 @@ private fun DeviceRow(item: DeviceItem, divider: Boolean, onClick: () -> Unit) {
         divider = divider,
         icon = item.listIcon(),
         ip = d.currentIp,
+        extraIps = item.extraIps,
         isNew = item.presence == Presence.NEW,
         mac = d.mac,
         random = item.randomMac,
@@ -335,7 +337,7 @@ private fun DeviceRow(item: DeviceItem, divider: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Строка плоского списка как в Fing: слева иконка типа; в центре IP (+ new) и MAC (+ random);
+ * Строка плоского списка как в Fing: слева иконка типа; в центре IP (+N других IP, new) и MAC (+ random);
  * справа имя и производитель. Не найденные в последнем скане — блёклые; плата подсвечена фоном.
  */
 @Composable
@@ -343,6 +345,7 @@ private fun DeviceListRow(
     divider: Boolean,
     icon: ImageVector,
     ip: String,
+    extraIps: Int,
     isNew: Boolean,
     mac: String?,
     random: Boolean,
@@ -378,6 +381,9 @@ private fun DeviceListRow(
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(ip, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        if (extraIps > 0) {
+                            Text(stringResource(R.string.device_extra_ips, extraIps), style = MaterialTheme.typography.bodySmall, color = secondary)
+                        }
                         if (isNew) Badge(stringResource(R.string.device_new))
                     }
                     val macText = mac ?: stringResource(R.string.device_no_mac)

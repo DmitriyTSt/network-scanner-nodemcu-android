@@ -85,10 +85,13 @@ enum class ScanRecordStatus { RUNNING, DONE, CANCELLED, FAILED;
     val partial: Boolean get() = this == CANCELLED || this == FAILED
 }
 
-/** Устройство найдено в конкретном скане. */
+/**
+ * Устройство найдено в конкретном скане с данным IP. У узла с несколькими интерфейсами
+ * (провод + Wi-Fi) на один скан приходится несколько строк — по одной на IP.
+ */
 @Entity(
     tableName = "observation",
-    primaryKeys = ["scanId", "deviceId"],
+    primaryKeys = ["scanId", "deviceId", "ip"],
     foreignKeys = [
         ForeignKey(ScanEntity::class, ["id"], ["scanId"], onDelete = ForeignKey.CASCADE),
         ForeignKey(DeviceEntity::class, ["id"], ["deviceId"], onDelete = ForeignKey.CASCADE),
@@ -177,4 +180,10 @@ data class NetworkSummary(
     val lastScanAt: Long?,
     val lastScanStatus: ScanRecordStatus?,
     val lastScanMode: ScanRecordMode? = null,
+)
+
+/** IP устройства из наблюдений: текущие адреса узла с несколькими интерфейсами. */
+data class DeviceIp(
+    val deviceId: Long,
+    val ip: String,
 )

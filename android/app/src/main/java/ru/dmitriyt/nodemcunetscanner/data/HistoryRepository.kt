@@ -24,7 +24,12 @@ data class DeviceItem(
     val attrs: List<DeviceAttrEntity> = emptyList(),
     val autoName: AutoName? = null,
     val recognition: Recognition? = null,
+    /** IP из последнего скана, где устройство найдено, по возрастанию. Первый — [DeviceEntity.currentIp]. */
+    val ips: List<String> = listOf(device.currentIp),
 ) {
+    /** Сколько ещё IP у устройства кроме показываемого (провод + Wi-Fi и т.п.). */
+    val extraIps: Int get() = (ips.size - 1).coerceAtLeast(0)
+
     val randomMac: Boolean get() = MacAddress.isRandom(device.mac)
 
     /** Имя для списка: пользовательское, иначе автоматическое. */
@@ -65,8 +70,18 @@ class HistoryRepository(
         ) { network, devices, last, scanCount, foundIds ->
             Raw(network, devices, last, scanCount, foundIds.toSet())
         }
-        val extra = combine(dao.observeNames(networkId), dao.observeServices(networkId), dao.observeAttrs(networkId)) { n, s, a ->
-            Extra(n.groupBy { it.deviceId }, s.groupBy { it.deviceId }, a.groupBy { it.deviceId })
+        val extra = combine(
+            dao.observeNames(networkId),
+            dao.observeServices(networkId),
+            dao.observeAttrs(networkId),
+            dao.observeCurrentIps(networkId),
+        ) { n, s, a, ips ->
+            Extra(
+                n.groupBy { it.deviceId },
+                s.groupBy { it.deviceId },
+                a.groupBy { it.deviceId },
+                ips.groupBy({ it.deviceId }, { it.ip }),
+            )
         }
         return combine(base, extra) { raw, ex ->
             val rec = recognizer()
@@ -86,7 +101,10 @@ class HistoryRepository(
                     services = services,
                     attrs = attrs,
                 )
-                DeviceItem(d, vendor, presence, names, services, attrs, NameChooser.pick(names, attrs), rec.recognize(facts))
+                DeviceItem(
+                    d, vendor, presence, names, services, attrs, NameChooser.pick(names, attrs), rec.recognize(facts),
+                    ips = currentIps(d, ex.ips[d.id].orEmpty()),
+                )
             }
             NetworkSnapshot(raw.network, raw.lastScan, items, raw.found)
         }
@@ -125,5 +143,10 @@ class HistoryRepository(
         val names: Map<Long, List<DeviceNameEntity>>,
         val services: Map<Long, List<DeviceServiceEntity>>,
         val attrs: Map<Long, List<DeviceAttrEntity>>,
+        val ips: Map<Long, List<String>>,
     )
 }
+
+/** Текущие IP по возрастанию; показываемый [DeviceEntity.currentIp] всегда первый. */
+internal fun currentIps(device: DeviceEntity, observed: List<String>): List<String> =
+    listOf(device.currentIp) + observed.distinct().filter { it != device.currentIp }.sortedWith(HistoryMerger.ipOrder)

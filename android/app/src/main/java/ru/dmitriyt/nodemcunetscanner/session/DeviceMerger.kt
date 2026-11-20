@@ -16,7 +16,8 @@ object DeviceMerger {
             val old = devices[index]
             devices.toMutableList().also {
                 it[index] = old.copy(
-                    ip = ev.ip,
+                    // Тот же MAC с другим IP — второй интерфейс узла (провод + Wi-Fi): остаётся меньший.
+                    ip = if (old.mac != null && old.mac == ev.mac) minOf(old.ip, ev.ip, compareBy(::ipSortKey)) else ev.ip,
                     mac = ev.mac ?: old.mac,
                     rttMs = ev.rttMs ?: old.rttMs,
                 )

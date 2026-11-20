@@ -127,7 +127,8 @@ fun DeviceScreen(
             if (item.attrs.isNotEmpty()) item(key = "details") { DetailsCard(item) }
             item(key = "ping") { PingCard(state, ui, onPing, onCancelPing) }
             val ips = collapseIpHistory(ui.ipHistory)
-            if (ips.size > 1) {
+            // Одновременные IP (провод + Wi-Fi) уже в карточке; история — когда есть что-то ещё.
+            if (ips.size > item.ips.size) {
                 item(key = "ips") {
                     SectionCard(title = stringResource(R.string.ip_history_title)) {
                         ips.forEach { h ->
@@ -228,7 +229,7 @@ private fun InfoCard(item: DeviceItem) {
                 if (item.presence == Presence.NEW) Badge(stringResource(R.string.device_new))
             }
             HorizontalDivider()
-            KeyValueWide(stringResource(R.string.field_ip), d.currentIp, mono = true)
+            KeyValueWide(stringResource(R.string.field_ip), item.ips.joinToString("\n"), mono = true)
             KeyValueWide(
                 stringResource(R.string.field_mac),
                 (d.mac ?: stringResource(R.string.device_no_mac)) + if (item.randomMac) " " + stringResource(R.string.device_random) else "",

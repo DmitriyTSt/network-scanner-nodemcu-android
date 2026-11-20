@@ -23,6 +23,21 @@ object HistoryMerger {
     )
 
     /**
+     * Продлить ли последний период [ip] в истории, а не открыть новый. Да — если этот IP уже
+     * был у устройства в этом скане или в опорном прошлом скане ([inReference], см.
+     * `HistoryDao.referenceScanOf`). Одновременные IP (провод + Wi-Fi) так не создают строк,
+     * а настоящая смена A → B → A по-прежнему даёт три периода.
+     */
+    fun extendIpPeriod(ip: String, inScan: Collection<String>, inReference: Collection<String>): Boolean =
+        ip in inScan || ip in inReference
+
+    /** Показываемый IP устройства с несколькими адресами: наименьший. */
+    fun minIp(ips: Collection<String>): String = ips.minWith(ipOrder)
+
+    /** Порядок IPv4 по числовому значению; некорректные адреса — в конце. */
+    val ipOrder: Comparator<String> = compareBy { ipv4ToLong(it) ?: Long.MAX_VALUE }
+
+    /**
      * Объединение двух записей одного физического устройства (смена randomized MAC).
      * Выживает более старая (раньше впервые увидена); её пользовательские поля приоритетны,
      * пустые дополняются из второй. Текущие IP/MAC берутся у записи, увиденной позже.

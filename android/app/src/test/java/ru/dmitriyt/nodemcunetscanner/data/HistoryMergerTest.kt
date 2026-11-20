@@ -148,4 +148,38 @@ class HistoryMergerTest {
         assertEquals(HistoryMerger.OrphanAction.NONE, HistoryMerger.orphanAction(5, 5, true))
         assertEquals(HistoryMerger.OrphanAction.NONE, HistoryMerger.orphanAction(null, null, false))
     }
+
+    @Test
+    fun `simultaneous ips extend their periods`() {
+        // Провод .6 и Wi-Fi .155 одного узла: в каждом скане оба IP.
+        assertTrue(HistoryMerger.extendIpPeriod("192.168.0.155", inScan = listOf("192.168.0.6"), inReference = listOf("192.168.0.6", "192.168.0.155")))
+        assertTrue(HistoryMerger.extendIpPeriod("192.168.0.6", inScan = emptyList(), inReference = listOf("192.168.0.6", "192.168.0.155")))
+        // Повторное наблюдение того же IP в этом же скане (ICMP после ARP).
+        assertTrue(HistoryMerger.extendIpPeriod("192.168.0.6", inScan = listOf("192.168.0.6"), inReference = emptyList()))
+    }
+
+    @Test
+    fun `real ip change opens a new period`() {
+        // A → B: B новый.
+        assertFalse(HistoryMerger.extendIpPeriod("192.168.0.20", inScan = emptyList(), inReference = listOf("192.168.0.10")))
+        // B → A: A снова новый период, хоть строка с A и есть.
+        assertFalse(HistoryMerger.extendIpPeriod("192.168.0.10", inScan = emptyList(), inReference = listOf("192.168.0.20")))
+    }
+
+    @Test
+    fun `min ip compares numerically`() {
+        assertEquals("192.168.0.6", HistoryMerger.minIp(listOf("192.168.0.155", "192.168.0.6", "192.168.0.20")))
+        assertEquals("10.0.0.9", HistoryMerger.minIp(listOf("bad", "10.0.0.9")))
+    }
+
+    @Test
+    fun `current ips start with shown ip and are sorted`() {
+        val d = device(1, "aa:bb:cc:00:00:01", "192.168.0.6")
+        assertEquals(
+            listOf("192.168.0.6", "192.168.0.20", "192.168.0.155"),
+            currentIps(d, listOf("192.168.0.155", "192.168.0.6", "192.168.0.20", "192.168.0.155")),
+        )
+        // Устройство ещё не наблюдалось (нет строк observation) — только currentIp.
+        assertEquals(listOf("192.168.0.6"), currentIps(d, emptyList()))
+    }
 }

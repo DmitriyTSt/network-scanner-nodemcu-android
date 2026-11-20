@@ -124,6 +124,7 @@
     <string name="device_random">(r)</string>
     <string name="device_unknown_name">Неизвестное устройство</string>
     <string name="field_ip">IP</string>
+    <string name="device_extra_ips">+%d</string>
     <string name="field_mac">MAC</string>
     <string name="field_vendor">Производитель</string>
     <string name="field_type">Тип</string>
