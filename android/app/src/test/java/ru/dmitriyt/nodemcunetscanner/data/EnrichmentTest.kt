@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -203,5 +204,35 @@ class RecognitionTest {
         assertEquals("Galaxy-A52", NameChooser.pick(phone)!!.value)
         assertEquals("Android", NameChooser.pick(phone.take(1))!!.value)
         assertNull(NameChooser.pick(emptyList()))
+    }
+
+    @Test
+    fun `uuid and hash names lose to readable ones`() {
+        // Raspberry Pi с Home Assistant из реального полного скана: цель SRV `_home-assistant._tcp` —
+        // `<uuid>.local`, и это самое свежее mDNS-имя хоста.
+        val rpi = listOf(
+            name("dns", NameKind.HOSTNAME, "HOME-RPi-eth"),
+            name("dns", NameKind.HOSTNAME, "home-rpi"),
+            name("mdns", NameKind.HOSTNAME, "home-rpi"),
+            name("mdns", NameKind.SERVICE, "home-rpi [dc:a6:32:00:00:01]"),
+            name("mdns", NameKind.HOSTNAME, "ad03b8c8643441f88f316d53df896c74"),
+            name("mdns", NameKind.SERVICE, "Home Assistant"),
+        )
+        assertEquals(AutoName("home-rpi", "mdns", NameKind.HOSTNAME), NameChooser.pick(rpi))
+        // UUID с дефисами тоже уступает — даже имени DNS ниже по приоритету.
+        val cast = listOf(
+            name("dns", NameKind.HOSTNAME, "living-room"),
+            name("mdns", NameKind.HOSTNAME, "8f8f2c1e-3b4a-4d5e-9f60-a1b2c3d4e5f6"),
+        )
+        assertEquals("living-room", NameChooser.pick(cast)!!.value)
+        // Общее имя всё же понятнее хэша; если других нет — показывается хэш.
+        val generic = listOf(name("mdns", NameKind.HOSTNAME, "ad03b8c8643441f88f316d53df896c74"), name("dns", NameKind.HOSTNAME, "Android"))
+        assertEquals("Android", NameChooser.pick(generic)!!.value)
+        assertEquals("ad03b8c8643441f88f316d53df896c74", NameChooser.pick(generic.take(1))!!.value)
+        // Короткие hex-фрагменты и MAC в имени не делают его машинным.
+        assertFalse(NameChooser.opaque("home-rpi [dc:a6:32:00:00:01]"))
+        assertFalse(NameChooser.opaque("ESP-1A2B3C"))
+        assertFalse(NameChooser.opaque("Living Room"))
+        assertTrue(NameChooser.opaque("Chromecast-Ultra-8f8f2c1e3b4a4d5e9f60a1b2c3d4e5f6"))
     }
 }

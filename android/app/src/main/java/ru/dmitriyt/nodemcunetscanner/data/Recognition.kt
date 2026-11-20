@@ -55,9 +55,21 @@ object NameChooser {
 
     private fun generic(value: String): Boolean = value.lowercase().trimEnd { it.isDigit() || it == '-' } in GENERIC
 
+    /** Подряд ≥ 16 hex-символов (дефисы UUID не считаются). */
+    private val OPAQUE = Regex("[0-9a-f]{16,}")
+
+    /**
+     * Машинный идентификатор вместо имени: UUID или хэш. Например, Home Assistant анонсирует
+     * `_home-assistant._tcp` с целью SRV `<uuid>.local`, и этот «hostname» mDNS был бы свежее
+     * настоящего `home-rpi`. MAC вида `dc:a6:32:…` сюда не попадает — двоеточия разрывают серию.
+     */
+    internal fun opaque(value: String): Boolean = OPAQUE.containsMatchIn(value.lowercase().replace("-", ""))
+
+    /** Сначала конкретные человекочитаемые имена, затем общие («Android»), в последнюю очередь UUID/хэши. */
     fun pick(names: List<DeviceNameEntity>, attrs: List<DeviceAttrEntity> = emptyList()): AutoName? {
-        val specific = names.filterNot { generic(it.value) }
-        return pickOrdered(specific, attrs) ?: pickOrdered(names, attrs)
+        val readable = names.filterNot { opaque(it.value) }
+        val specific = readable.filterNot { generic(it.value) }
+        return pickOrdered(specific, attrs) ?: pickOrdered(readable, attrs) ?: pickOrdered(names, attrs)
     }
 
     private fun pickOrdered(names: List<DeviceNameEntity>, attrs: List<DeviceAttrEntity>): AutoName? {
