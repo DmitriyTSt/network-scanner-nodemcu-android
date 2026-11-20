@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Окно под Compose: цвет фона темы, а не белый, чтобы не было вспышек при старте и переходах. -->
+    <style name="Theme.Scanner" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>

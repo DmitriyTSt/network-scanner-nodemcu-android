@@ -14,7 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -55,7 +57,17 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
     // Плашка фонового скана портов ведёт на экран портов сканируемого устройства.
     val openPorts: (Long) -> Unit = { nav.navigate(PortsRoute(it)) }
 
-    NavHost(navController = nav, startDestination = HomeRoute) {
+    val axisOffsetPx = with(LocalDensity.current) { 30.dp.roundToPx() }
+    val motion = remember(axisOffsetPx) { NavMotion(axisOffsetPx) }
+
+    NavHost(
+        navController = nav,
+        startDestination = HomeRoute,
+        enterTransition = { motion.enter(this) },
+        exitTransition = { motion.exit(this) },
+        popEnterTransition = { motion.popEnter(this) },
+        popExitTransition = { motion.popExit(this) },
+    ) {
         composable<HomeRoute> {
             HomeScreen(
                 state = state,

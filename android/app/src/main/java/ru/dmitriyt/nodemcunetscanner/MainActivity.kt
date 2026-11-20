@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import ru.dmitriyt.nodemcunetscanner.ui.AppTheme
 import ru.dmitriyt.nodemcunetscanner.ui.AppNavigation
 
@@ -16,7 +18,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             AppTheme {
-                AppNavigation()
+                // Подложка цвета темы под анимациями переходов вместо фона окна.
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    AppNavigation()
+                }
             }
         }
     }
