@@ -30,6 +30,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,11 +53,9 @@ import ru.dmitriyt.nodemcunetscanner.data.Confidence
 import ru.dmitriyt.nodemcunetscanner.data.DeviceItem
 import ru.dmitriyt.nodemcunetscanner.data.HistoryMerger.Presence
 import ru.dmitriyt.nodemcunetscanner.data.IpHistoryEntity
-import ru.dmitriyt.nodemcunetscanner.data.ServiceRules
 import ru.dmitriyt.nodemcunetscanner.session.Phase
 import ru.dmitriyt.nodemcunetscanner.session.PingState
 import ru.dmitriyt.nodemcunetscanner.session.PingStatus
-import ru.dmitriyt.nodemcunetscanner.session.PortProfile
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 
 /** Имя для заголовков: пользовательское → сетевое → производитель → «Неизвестное устройство». */
@@ -71,8 +71,8 @@ fun DeviceScreen(
     onUseName: (String) -> Unit,
     onPing: () -> Unit,
     onCancelPing: () -> Unit,
-    serviceRules: ServiceRules,
-    onStartPorts: (PortProfile, Int, Int) -> Unit,
+    onOpenPorts: () -> Unit,
+    onOpenPortsOf: (deviceId: Long) -> Unit,
     onCancelOperation: () -> Unit,
     loadCandidates: suspend () -> List<DeviceItem>,
     onMerge: (otherId: Long) -> Unit,
@@ -80,6 +80,8 @@ fun DeviceScreen(
     var editing by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
     var confirmMerge by remember { mutableStateOf<DeviceItem?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val openPort = rememberPortOpener(ui?.item?.device?.currentIp, snackbar)
 
     Scaffold(
         topBar = {
@@ -96,63 +98,69 @@ fun DeviceScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (ui == null) return@Scaffold
         val item = ui.item
         val d = item.device
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = padding.calculateTopPadding() + 8.dp,
-                bottom = padding.calculateBottomPadding() + 16.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ui.suggestion?.let { s ->
-                item(key = "suggestion") {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(stringResource(R.string.merge_suggestion, s.displayName(), s.device.currentIp))
-                            Button(onClick = { confirmMerge = s }) { Text(stringResource(R.string.action_merge)) }
+        Column(modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            // Плашка — над списком, а не его первым элементом: LazyColumn держит первый видимый элемент,
+            // и появившаяся перед ним плашка уехала бы за верхний край.
+            PortScanBanner(state, onOpenPortsOf, onCancelOperation, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = padding.calculateBottomPadding() + 16.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ui.suggestion?.let { s ->
+                    item(key = "suggestion") {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.merge_suggestion, s.displayName(), s.device.currentIp))
+                                Button(onClick = { confirmMerge = s }) { Text(stringResource(R.string.action_merge)) }
+                            }
                         }
                     }
                 }
-            }
-            item(key = "info") { InfoCard(item) }
-            item(key = "recognition") { RecognitionCard(item) }
-            item(key = "names") { NamesCard(item, onUseName) }
-            if (item.services.isNotEmpty()) item(key = "services") { ServicesCard(item) }
-            if (item.attrs.isNotEmpty()) item(key = "details") { DetailsCard(item) }
-            item(key = "ping") { PingCard(state, ui, onPing, onCancelPing) }
-            item(key = "ports") { PortsCard(state, ui, serviceRules, onStartPorts, onCancelOperation) }
-            val ips = collapseIpHistory(ui.ipHistory)
-            // Одновременные IP (провод + Wi-Fi) уже в карточке; история — когда есть что-то ещё.
-            if (ips.size > item.ips.size) {
-                item(key = "ips") {
-                    SectionCard(title = stringResource(R.string.ip_history_title)) {
-                        ips.forEach { h ->
-                            KeyValueWide(h.ip, stringResource(R.string.ip_history_row, formatTime(h.firstSeenAt), formatTime(h.lastSeenAt)))
+                item(key = "info") { InfoCard(item) }
+                item(key = "recognition") { RecognitionCard(item) }
+                item(key = "names") { NamesCard(item, onUseName) }
+                if (item.services.isNotEmpty()) item(key = "services") { ServicesCard(item) }
+                if (item.attrs.isNotEmpty()) item(key = "details") { DetailsCard(item) }
+                item(key = "ping") { PingCard(state, ui, onPing, onCancelPing) }
+                item(key = "ports") { PortsSummaryCard(ui, onOpenPort = openPort, onOpenPorts = onOpenPorts) }
+                val ips = collapseIpHistory(ui.ipHistory)
+                // Одновременные IP (провод + Wi-Fi) уже в карточке; история — когда есть что-то ещё.
+                if (ips.size > item.ips.size) {
+                    item(key = "ips") {
+                        SectionCard(title = stringResource(R.string.ip_history_title)) {
+                            ips.forEach { h ->
+                                KeyValueWide(h.ip, stringResource(R.string.ip_history_row, formatTime(h.firstSeenAt), formatTime(h.lastSeenAt)))
+                            }
                         }
                     }
                 }
-            }
-            if (ui.oldMacs.isNotEmpty()) {
-                item(key = "macs") {
-                    SectionCard(title = stringResource(R.string.macs_title)) {
-                        ui.oldMacs.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace) }
+                if (ui.oldMacs.isNotEmpty()) {
+                    item(key = "macs") {
+                        SectionCard(title = stringResource(R.string.macs_title)) {
+                            ui.oldMacs.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace) }
+                        }
                     }
                 }
-            }
-            if (item.randomMac) {
-                item(key = "merge") {
-                    OutlinedButton(onClick = { picking = true }) { Text(stringResource(R.string.action_merge_with)) }
+                if (item.randomMac) {
+                    item(key = "merge") {
+                        OutlinedButton(onClick = { picking = true }) { Text(stringResource(R.string.action_merge_with)) }
+                    }
                 }
             }
         }

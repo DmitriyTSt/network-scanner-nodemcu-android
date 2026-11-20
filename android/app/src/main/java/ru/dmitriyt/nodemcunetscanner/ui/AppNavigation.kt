@@ -39,7 +39,10 @@ data class NetworkRoute(val networkId: Long)
 @Serializable
 data class DeviceRoute(val deviceId: Long)
 
-/** Главный экран, выбор Wi-Fi, экран сети (история и скан) и карточка устройства. */
+@Serializable
+data class PortsRoute(val deviceId: Long)
+
+/** Главный экран, выбор Wi-Fi, экран сети (история и скан), карточка устройства и его порты. */
 @Composable
 fun AppNavigation(vm: MainViewModel = viewModel()) {
     val state by vm.session.collectAsStateWithLifecycle()
@@ -49,6 +52,8 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val app = context.applicationContext as ScannerApp
     val nav = rememberNavController()
+    // Плашка фонового скана портов ведёт на экран портов сканируемого устройства.
+    val openPorts: (Long) -> Unit = { nav.navigate(PortsRoute(it)) }
 
     NavHost(navController = nav, startDestination = HomeRoute) {
         composable<HomeRoute> {
@@ -67,7 +72,7 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                 onOpenNetworks = { nav.navigate(NetworksRoute) },
                 onStartScan = { vm.startScan { nav.navigate(NetworkRoute(it)) } },
                 onOpenNetwork = { nav.navigate(NetworkRoute(it)) },
-                onOpenDevice = { nav.navigate(DeviceRoute(it)) },
+                onOpenPorts = openPorts,
                 onCancelOperation = vm::cancelOperation,
             )
         }
@@ -116,6 +121,7 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                 onRescan = { vm.startScan {} },
                 onFullScan = { vm.startScan(ScanMode.FULL) {} },
                 onOpenDevice = { nav.navigate(DeviceRoute(it)) },
+                onOpenPorts = openPorts,
             )
 
             if (confirmStop) {
@@ -141,20 +147,16 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
             val route = entry.toRoute<DeviceRoute>()
             val dvm: DeviceViewModel = viewModel { DeviceViewModel(app, route.deviceId) }
             val ui by dvm.ui.collectAsStateWithLifecycle()
-            // Уход во время своего скана портов: остановить или оставить идти в фоне.
-            var confirmLeave by remember { mutableStateOf(false) }
-            val scanningHere = state.ports?.let { it.running && it.deviceId == route.deviceId } == true
-            BackHandler(enabled = scanningHere) { confirmLeave = true }
             DeviceScreen(
                 state = state,
                 ui = ui,
-                onBack = { if (scanningHere) confirmLeave = true else nav.popBackStack() },
+                onBack = { nav.popBackStack() },
                 onSave = dvm::save,
                 onUseName = dvm::useName,
                 onPing = dvm::startPing,
                 onCancelPing = dvm::cancelPing,
-                serviceRules = app.serviceRules,
-                onStartPorts = dvm::startPortScan,
+                onOpenPorts = { nav.navigate(PortsRoute(route.deviceId)) },
+                onOpenPortsOf = openPorts,
                 onCancelOperation = dvm::cancelOperation,
                 loadCandidates = dvm::mergeCandidates,
                 onMerge = { other ->
@@ -168,6 +170,25 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                     }
                 },
             )
+        }
+
+        composable<PortsRoute> { entry ->
+            val route = entry.toRoute<PortsRoute>()
+            val pvm: PortsViewModel = viewModel { PortsViewModel(app, route.deviceId) }
+            val ui by pvm.ui.collectAsStateWithLifecycle()
+            // Уход во время своего скана портов: остановить или оставить идти в фоне.
+            var confirmLeave by remember { mutableStateOf(false) }
+            val scanningHere = state.ports?.let { it.running && it.deviceId == route.deviceId } == true
+            BackHandler(enabled = scanningHere) { confirmLeave = true }
+            PortsScreen(
+                state = state,
+                ui = ui,
+                serviceRules = app.serviceRules,
+                onBack = { if (scanningHere) confirmLeave = true else nav.popBackStack() },
+                onStart = pvm::startPortScan,
+                onCancelOperation = pvm::cancelOperation,
+                onOpenPortsOf = openPorts,
+            )
             if (confirmLeave) {
                 AlertDialog(
                     onDismissRequest = { confirmLeave = false },
@@ -176,7 +197,7 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                     confirmButton = {
                         TextButton(onClick = {
                             confirmLeave = false
-                            dvm.cancelOperation()
+                            pvm.cancelOperation()
                             nav.popBackStack()
                         }) { Text(stringResource(R.string.action_stop)) }
                     },

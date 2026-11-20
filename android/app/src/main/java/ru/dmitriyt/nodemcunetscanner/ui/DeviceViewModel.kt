@@ -20,7 +20,6 @@ import ru.dmitriyt.nodemcunetscanner.data.IpHistoryEntity
 import ru.dmitriyt.nodemcunetscanner.data.NetworkEntity
 import ru.dmitriyt.nodemcunetscanner.data.PortScanEntity
 import ru.dmitriyt.nodemcunetscanner.session.DeviceMerger
-import ru.dmitriyt.nodemcunetscanner.session.PortProfile
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 
 data class DeviceUi(
@@ -71,12 +70,7 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
 
     fun cancelPing() = app.session.cancelOperation()
 
-    fun startPortScan(profile: PortProfile, from: Int, to: Int) {
-        val d = ui.value?.item?.device ?: return
-        app.session.startPortScan(deviceId, d.currentIp, d.mac, profile, from, to)
-    }
-
-    /** Отмена текущей операции платы (своего скана портов или чужой, которая блокирует запуск). */
+    /** Отмена текущей операции платы (крестик плашки скана портов). */
     fun cancelOperation() = app.session.cancelOperation()
 
     fun save(name: String?, type: DeviceType?, note: String?) {
@@ -104,7 +98,7 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
         }
     }
 
-    /** Уход с карточки: ping больше не нужен. Скан портов решает диалог при уходе (может идти в фоне). */
+    /** Уход с карточки: ping больше не нужен. Скан портов живёт своим экраном и может идти в фоне. */
     override fun onCleared() {
         app.session.dismissPing()
     }

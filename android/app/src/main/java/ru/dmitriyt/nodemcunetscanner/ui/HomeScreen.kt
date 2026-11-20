@@ -50,7 +50,7 @@ fun HomeScreen(
     onOpenNetworks: () -> Unit,
     onStartScan: () -> Unit,
     onOpenNetwork: (Long) -> Unit,
-    onOpenDevice: (Long) -> Unit,
+    onOpenPorts: (deviceId: Long) -> Unit,
     onCancelOperation: () -> Unit,
 ) {
     var confirmLargeScan by remember { mutableStateOf(false) }
@@ -71,7 +71,7 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (state.ports?.running == true) {
-                item(key = "ports") { PortScanBanner(state, onOpenDevice, onCancelOperation) }
+                item(key = "ports") { PortScanBanner(state, onOpenPorts, onCancelOperation) }
             }
             item(key = "board") { BoardCard(state, onGrantUsb, onRetryHandshake, onOpenAppSettings) }
             if (state.board != null) {

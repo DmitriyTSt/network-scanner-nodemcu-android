@@ -1,20 +1,30 @@
 package ru.dmitriyt.nodemcunetscanner.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,25 +34,36 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.R
 import ru.dmitriyt.nodemcunetscanner.data.DevicePortEntity
 import ru.dmitriyt.nodemcunetscanner.data.PopularPorts
+import ru.dmitriyt.nodemcunetscanner.data.PortAction
 import ru.dmitriyt.nodemcunetscanner.data.PortDetails
+import ru.dmitriyt.nodemcunetscanner.data.PortLinks
 import ru.dmitriyt.nodemcunetscanner.data.PortScanEntity
 import ru.dmitriyt.nodemcunetscanner.data.ScanRecordStatus
 import ru.dmitriyt.nodemcunetscanner.data.ServiceRules
@@ -93,8 +114,8 @@ fun portScanPercent(p: PortScanState): Int? {
 }
 
 /**
- * Плашка скана портов, оставленного идти в фоне: видна на главном экране и в списке сети,
- * тап — в карточку устройства, крестик — отмена.
+ * Плашка скана портов, оставленного идти в фоне: видна на главном экране, в списке сети и в карточках
+ * устройств, тап — на экран портов сканируемого устройства, крестик — отмена.
  */
 @Composable
 fun PortScanBanner(state: SessionState, onOpen: (deviceId: Long) -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
@@ -129,16 +150,15 @@ fun PortScanBanner(state: SessionState, onOpen: (deviceId: Long) -> Unit, onCanc
 }
 
 /**
- * Карточка TCP-портов устройства: профиль, запуск/отмена, ход, открытые порты из истории
- * с HTTP/TLS-наблюдениями и итог последней проверки.
+ * Управление сканом портов на экране портов: профиль, диапазон, запуск/отмена, причина блокировки и ход.
  */
 @Composable
-fun PortsCard(
+fun PortControls(
     state: SessionState,
     ui: DeviceUi,
-    rules: ServiceRules,
     onStart: (PortProfile, Int, Int) -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val device = ui.item.device
     val live = state.ports?.takeIf { it.deviceId == device.id }
@@ -151,7 +171,7 @@ fun PortsCard(
     val to = toText.toIntOrNull()
     val rangeValid = from != null && to != null && from in 1..65535 && to in 1..65535 && from <= to
 
-    SectionCard(title = stringResource(R.string.ports_title)) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val network = ui.network
         val busy = state.busy
         val blocker = when {
@@ -249,16 +269,6 @@ fun PortsCard(
         }
 
         if (running) PortProgress(live)
-
-        // Открытые порты — из истории: они пишутся по мере нахождения и остаются после выхода.
-        val ports = ui.item.ports
-        val last = ui.lastPortScan
-        if (ports.isNotEmpty()) {
-            HorizontalDivider()
-            ports.forEach { PortRow(it, rules) }
-            Hint(stringResource(R.string.ports_guess_hint))
-        }
-        if (!running) LastPortScan(last, ports.isEmpty())
     }
 
     if (confirmAll) {
@@ -275,6 +285,57 @@ fun PortsCard(
             dismissButton = { TextButton(onClick = { confirmAll = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
+}
+
+/**
+ * Сводка портов в карточке устройства: чипы открытых портов (тап — открыть порт), когда
+ * проверялись, и переход на экран портов. Порты пишутся в историю потоком — чипы растут во время скана.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PortsSummaryCard(ui: DeviceUi, onOpenPort: (DevicePortEntity) -> Unit, onOpenPorts: () -> Unit) {
+    val ports = ui.item.ports
+    val last = ui.lastPortScan?.takeIf { it.status != ScanRecordStatus.RUNNING }
+    SectionCard(title = stringResource(R.string.ports_title)) {
+        if (ports.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ports.take(SUMMARY_CHIPS).forEach { row ->
+                    SuggestionChip(
+                        onClick = { onOpenPort(row) },
+                        label = { Text(row.port.toString(), fontFamily = FontFamily.Monospace) },
+                    )
+                }
+                val more = ports.size - SUMMARY_CHIPS
+                if (more > 0) {
+                    SuggestionChip(onClick = onOpenPorts, label = { Text(stringResource(R.string.ports_chip_more, more)) })
+                }
+            }
+        } else if (ui.lastPortScan == null) {
+            Hint(stringResource(R.string.ports_never))
+        } else if (last?.status == ScanRecordStatus.DONE) {
+            Text(stringResource(R.string.ports_open_none), style = MaterialTheme.typography.bodyMedium)
+        }
+        if (last != null) Hint(stringResource(R.string.ports_last, lastScanWhat(last), formatTime(last.startedAt)))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onOpenPorts, contentPadding = ButtonDefaults.TextButtonWithIconContentPadding) {
+                Text(stringResource(R.string.ports_more))
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.padding(start = 4.dp).size(ButtonDefaults.IconSize),
+                )
+            }
+        }
+    }
+}
+
+private const val SUMMARY_CHIPS = 8
+
+@Composable
+private fun lastScanWhat(last: PortScanEntity): String = when (last.profile) {
+    PortProfile.POPULAR -> stringResource(R.string.ports_last_popular)
+    PortProfile.ALL -> stringResource(R.string.ports_last_all)
+    PortProfile.RANGE -> stringResource(R.string.ports_last_range, last.fromPort, last.toPort)
 }
 
 @Composable
@@ -297,23 +358,103 @@ private fun PortProgress(p: PortScanState) {
     }
 }
 
+/**
+ * Строка открытого порта на экране портов: на всю ширину, ripple — до краёв строки, а не впритык
+ * к тексту. Слева номер, в центре сервис и HTTP/TLS-наблюдения, справа — что произойдёт по тапу.
+ */
 @Composable
-private fun PortRow(row: DevicePortEntity, rules: ServiceRules) {
+fun PortRow(row: DevicePortEntity, ip: String, rules: ServiceRules, onOpen: () -> Unit) {
     val d = row.details
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val action = remember(ip, row) { PortLinks.actionFor(ip, row.port, d) }
+    val copy = action is PortAction.Copy
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = stringResource(if (copy) R.string.action_copy_address else R.string.action_open_port), onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(
+            row.port.toString(),
+            style = MaterialTheme.typography.bodyLarge,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.widthIn(min = 64.dp).alignByBaseline(),
+        )
+        Column(modifier = Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val label = rules.label(row.port, row.serviceGuess, d)
             Text(
-                stringResource(R.string.ports_port, row.port),
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.widthIn(min = 88.dp),
+                label ?: stringResource(R.string.ports_service_unknown),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (label != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(rules.label(row.port, row.serviceGuess, d) ?: "", style = MaterialTheme.typography.bodyMedium)
+            httpLine(d)?.let { Detail(it) }
+            tlsLine(d)?.let { Detail(it) }
+            if (d.tlsSan.isNotEmpty()) Detail(stringResource(R.string.ports_tls_san, d.tlsSan.joinToString(", ")))
         }
-        httpLine(d)?.let { Detail(it) }
-        tlsLine(d)?.let { Detail(it) }
-        if (d.tlsSan.isNotEmpty()) Detail(stringResource(R.string.ports_tls_san, d.tlsSan.joinToString(", ")))
+        Icon(
+            if (copy) PortIcons.copy else PortIcons.openInNew,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 12.dp).size(20.dp).align(Alignment.CenterVertically),
+        )
     }
+}
+
+/**
+ * Открытие порта по [PortLinks]: веб — в браузере, известные протоколы — приложением, остальное
+ * (и когда приложения нет) — копирование `ip:port` с подсказкой в [snackbar].
+ */
+@Composable
+fun rememberPortOpener(ip: String?, snackbar: SnackbarHostState): (DevicePortEntity) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val copiedText = stringResource(R.string.ports_copied)
+    val noAppText = stringResource(R.string.ports_no_app)
+    return remember(ip, context, snackbar) {
+        { row ->
+            if (ip != null) {
+                fun copy(message: String?) {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("$ip:${row.port}", "$ip:${row.port}"))
+                    // С Android 13 система сама показывает, что скопировано.
+                    val text = message ?: copiedText.takeIf { Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU }
+                    if (text != null) scope.launch { snackbar.showSnackbar(text.format("$ip:${row.port}")) }
+                }
+                when (val action = PortLinks.actionFor(ip, row.port, row.details)) {
+                    is PortAction.Copy -> copy(null)
+                    is PortAction.Web, is PortAction.App -> {
+                        val uri = if (action is PortAction.Web) action.url else (action as PortAction.App).uri
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                        } catch (_: ActivityNotFoundException) {
+                            val scheme = if (action is PortAction.App) action.scheme else uri.substringBefore(':')
+                            copy(noAppText.format(scheme, action.address))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Иконки Material Icons (Apache 2.0), которых нет в `material-icons-core`. */
+object PortIcons {
+    private fun icon(name: String, path: String): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+            .addPath(addPathNodes(path), fill = SolidColor(Color.Black))
+            .build()
+
+    val openInNew = icon(
+        "open_in_new",
+        "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7z" +
+            "M14,3v2h3.59l-9.83,9.83 1.41,1.41L19,6.41V10h2V3h-7z",
+    )
+    val copy = icon(
+        "content_copy",
+        "M16,1L4,1c-1.1,0 -2,0.9 -2,2v14h2L4,3h12L16,1z" +
+            "M19,5L8,5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2L21,7c0,-1.1 -0.9,-2 -2,-2z" +
+            "M19,21L8,21L8,7h11v14z",
+    )
 }
 
 @Composable
@@ -344,18 +485,13 @@ private fun tlsLine(d: PortDetails): String? {
 
 /** Итог последней проверки: когда, что проверялось, счётчики и полнота. */
 @Composable
-private fun LastPortScan(last: PortScanEntity?, noOpenPorts: Boolean) {
+fun LastPortScan(last: PortScanEntity?, noOpenPorts: Boolean) {
     if (last == null) {
         Hint(stringResource(R.string.ports_never))
         return
     }
     if (last.status == ScanRecordStatus.RUNNING) return
-    val what = when (last.profile) {
-        PortProfile.POPULAR -> stringResource(R.string.ports_last_popular)
-        PortProfile.ALL -> stringResource(R.string.ports_last_all)
-        PortProfile.RANGE -> stringResource(R.string.ports_last_range, last.fromPort, last.toPort)
-    }
-    Text(stringResource(R.string.ports_last, what, formatTime(last.startedAt)), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.ports_last, lastScanWhat(last), formatTime(last.startedAt)), style = MaterialTheme.typography.bodySmall)
     val nf = remember { NumberFormat.getIntegerInstance() }
     val checked = last.checked
     val total = when (last.profile) {
@@ -407,15 +543,10 @@ private fun LastPortScan(last: PortScanEntity?, noOpenPorts: Boolean) {
 
 @Composable
 private fun Detail(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 96.dp),
-    )
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
-private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun Hint(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
