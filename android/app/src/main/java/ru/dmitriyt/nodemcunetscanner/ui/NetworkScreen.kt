@@ -149,6 +149,7 @@ fun NetworkScreen(
                 }
                 HorizontalDivider()
             }
+            PortScanBanner(state, onOpenDevice, onCancel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             // Карточка — над списком, а не его первым элементом: LazyColumn держит первый видимый элемент,
             // и вставленная перед ним карточка уехала бы за верхний край.
             AnimatedVisibility(visible = showOffer) {

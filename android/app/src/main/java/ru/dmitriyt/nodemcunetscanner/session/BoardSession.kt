@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import ru.dmitriyt.nodemcunetscanner.data.PortDetails
 import ru.dmitriyt.nodemcunetscanner.protocol.BoardEvent
 import ru.dmitriyt.nodemcunetscanner.protocol.Decoded
 import ru.dmitriyt.nodemcunetscanner.protocol.Protocol
@@ -59,6 +60,33 @@ class BoardSession(
         data class Scan(override val id: String) : Operation
         data class WifiScan(override val id: String) : Operation
         data class Ping(override val id: String) : Operation
+        data class Ports(override val id: String) : Operation
+    }
+
+    /** Ход скана портов для записи в историю (PortRecorder). */
+    sealed interface PortEvent {
+        val requestId: String
+
+        data class Started(
+            override val requestId: String,
+            val deviceId: Long,
+            val ip: String,
+            val profile: PortProfile,
+            val from: Int,
+            val to: Int,
+            val at: Long,
+        ) : PortEvent
+        data class Open(override val requestId: String, val port: Int, val serviceGuess: String?, val at: Long) : PortEvent
+        data class Info(override val requestId: String, val port: Int, val details: PortDetails, val at: Long) : PortEvent
+        data class Finished(
+            override val requestId: String,
+            val status: PortScanStatus,
+            val counts: PortCounts?,
+            val failureCode: String?,
+            val at: Long,
+            /** Проверено портов: из итога платы, а при локальном обрыве (USB, тишина) — из последнего progress. */
+            val checked: Int? = counts?.checked,
+        ) : PortEvent
     }
 
     /** Ход сканирования для записи в историю (ScanRecorder). Не теряется: канал без ограничения. */
@@ -94,6 +122,9 @@ class BoardSession(
 
     private val scanChannel = Channel<ScanEvent>(Channel.UNLIMITED)
     val scanEvents: Flow<ScanEvent> = scanChannel.receiveAsFlow()
+
+    private val portChannel = Channel<PortEvent>(Channel.UNLIMITED)
+    val portEvents: Flow<PortEvent> = portChannel.receiveAsFlow()
 
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -281,6 +312,60 @@ class BoardSession(
         return true
     }
 
+    /**
+     * TCP-скан портов устройства [deviceId]. [mac] помогает плате разбудить спящий узел адресным ARP.
+     * Для [PortProfile.RANGE] нужны 1 ≤ [from] ≤ [to] ≤ 65535.
+     */
+    fun startPortScan(
+        deviceId: Long,
+        ip: String,
+        mac: String?,
+        profile: PortProfile,
+        from: Int = 1,
+        to: Int = 65535,
+    ): Boolean {
+        preemptWifiScan()
+        val s = _state.value
+        if (op != null || s.phase != Phase.READY || s.board?.canScanPorts != true) return false
+        if (profile == PortProfile.RANGE && (from !in 1..65535 || to !in 1..65535 || from > to)) return false
+        val (lo, hi) = when (profile) {
+            PortProfile.RANGE -> from to to
+            PortProfile.ALL -> 1 to 65535
+            PortProfile.POPULAR -> 0 to 0
+        }
+        val id = nextId()
+        op = Operation.Ports(id)
+        val at = now()
+        portChannel.trySend(PortEvent.Started(id, deviceId, ip, profile, lo, hi, at))
+        _state.update {
+            it.copy(
+                phase = Phase.PORT_SCANNING,
+                ports = PortScanState(
+                    requestId = id,
+                    deviceId = deviceId,
+                    ip = ip,
+                    profile = profile,
+                    from = lo,
+                    to = hi,
+                    status = PortScanStatus.RUNNING,
+                    startedAt = at,
+                ),
+            )
+        }
+        kickWatchdog()
+        val data = buildJsonObject {
+            put("ip", ip)
+            put("profile", profile.wire)
+            if (profile == PortProfile.RANGE) {
+                put("from", from)
+                put("to", to)
+            }
+            mac?.let { put("mac", it) }
+        }
+        sendAsync(ProtocolCodec.encodeCommand("ports_start", id, data))
+        return true
+    }
+
     /** Уход с карточки: идущий ping отменяется, результат больше не нужен. */
     fun dismissPing() {
         if (op is Operation.Ping) cancelOperation()
@@ -294,6 +379,9 @@ class BoardSession(
         }
         if (current is Operation.Ping) {
             _state.update { s -> s.copy(ping = s.ping?.copy(cancelRequested = true)) }
+        }
+        if (current is Operation.Ports) {
+            _state.update { s -> s.copy(ports = s.ports?.copy(cancelRequested = true)) }
         }
         val target = buildJsonObject { put("target_id", current.id) }
         scope.launch {
@@ -464,6 +552,7 @@ class BoardSession(
                 is Operation.Scan -> onScanEvent(ev)
                 is Operation.WifiScan -> onWifiScanEvent(ev)
                 is Operation.Ping -> onPingEvent(ev)
+                is Operation.Ports -> onPortsEvent(ev)
             }
         }
         // Иначе — устаревший ID (прошлый сеанс/операция): игнорируем.
@@ -616,13 +705,71 @@ class BoardSession(
         }
     }
 
+    private fun onPortsEvent(ev: BoardEvent) {
+        when (ev) {
+            is BoardEvent.Progress -> updatePorts { it.copy(stage = ev.stage, completed = ev.completed, total = ev.total) }
+            is BoardEvent.PortResult -> {
+                if (ev.state == "open") {
+                    updatePorts { p ->
+                        if (p.open.any { it.port == ev.port }) p
+                        else p.copy(open = (p.open + OpenPort(ev.port, ev.serviceGuess)).sortedBy { it.port })
+                    }
+                    emitPorts { PortEvent.Open(it, ev.port, ev.serviceGuess, now()) }
+                } else {
+                    updatePorts { it.copy(errorPorts = (it.errorPorts + ev.port).distinct().sorted()) }
+                }
+            }
+            is BoardEvent.PortInfo -> {
+                val details = PortDetails.parse(ev.source, ev.fields) ?: return
+                updatePorts { p ->
+                    p.copy(open = p.open.map { o -> if (o.port == ev.port) o.copy(details = o.details?.mergedWith(details) ?: details) else o })
+                }
+                emitPorts { PortEvent.Info(it, ev.port, details, now()) }
+            }
+            is BoardEvent.Done -> finishPorts(PortScanStatus.DONE, parseCounts(ev.data), null, null)
+            is BoardEvent.Cancelled -> finishPorts(PortScanStatus.CANCELLED, parseCounts(ev.data), null, null)
+            is BoardEvent.Error -> {
+                finishPorts(PortScanStatus.FAILED, null, ev.code, ev.message)
+                if (ev.code == "WIFI_LOST") {
+                    _state.update {
+                        it.copy(
+                            phase = Phase.WIFI_PROFILE_REQUIRED,
+                            wifi = null,
+                            wifiProblem = WifiProblem("WIFI_LOST", ev.message),
+                        )
+                    }
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun finishPorts(status: PortScanStatus, counts: PortCounts?, code: String?, message: String?) {
+        finishOp()
+        updatePorts { it.copy(status = status, counts = counts ?: it.counts, failureCode = code, failureMessage = message) }
+        val checked = counts?.checked ?: _state.value.ports?.takeIf { it.stage == "ports" }?.completed
+        emitPorts { PortEvent.Finished(it, status, counts, code, now(), checked) }
+        _state.update { if (it.phase == Phase.PORT_SCANNING) it.copy(phase = Phase.READY) else it }
+    }
+
+    private fun parseCounts(d: JsonObject): PortCounts? {
+        val checked = d.int("checked") ?: return null
+        return PortCounts(
+            checked = checked,
+            open = d.int("open") ?: 0,
+            closed = d.int("closed") ?: 0,
+            timeouts = d.int("timeouts") ?: 0,
+            errors = d.int("errors") ?: 0,
+        )
+    }
+
     private fun onWifiLost() {
         _state.update {
             it.copy(
                 wifi = null,
                 wifiProblem = WifiProblem("WIFI_LOST", ""),
                 // Активные скан и ping завершатся событием error WIFI_LOST от платы.
-                phase = if (op is Operation.Scan || op is Operation.Ping) it.phase else Phase.WIFI_PROFILE_REQUIRED,
+                phase = if (op is Operation.Scan || op is Operation.Ping || op is Operation.Ports) it.phase else Phase.WIFI_PROFILE_REQUIRED,
             )
         }
     }
@@ -652,6 +799,11 @@ class BoardSession(
             }
             is Operation.Ping -> updatePing {
                 it.copy(status = PingStatus.FAILED, failureCode = code, failureMessage = message)
+            }
+            is Operation.Ports -> {
+                updatePorts { it.copy(status = PortScanStatus.FAILED, failureCode = code, failureMessage = message) }
+                val checked = _state.value.ports?.takeIf { it.stage == "ports" }?.completed
+                portChannel.trySend(PortEvent.Finished(current.id, PortScanStatus.FAILED, null, code, now(), checked))
             }
             is Operation.WifiConnect -> _state.update { it.copy(connectingSsid = null) }
             is Operation.WifiScan -> updateWifiScan { it.copy(status = WifiScanStatus.FAILED, errorCode = code) }
@@ -707,6 +859,15 @@ class BoardSession(
 
     private inline fun updatePing(crossinline f: (PingState) -> PingState) {
         _state.update { s -> s.copy(ping = s.ping?.let(f)) }
+    }
+
+    private inline fun updatePorts(crossinline f: (PortScanState) -> PortScanState) {
+        _state.update { s -> s.copy(ports = s.ports?.let(f)) }
+    }
+
+    private inline fun emitPorts(f: (String) -> PortEvent) {
+        val id = (op as? Operation.Ports)?.id ?: _state.value.ports?.requestId ?: return
+        portChannel.trySend(f(id))
     }
 
     private inline fun emitScan(f: (String) -> ScanEvent) {

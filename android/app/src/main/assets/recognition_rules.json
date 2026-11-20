@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "rules": [
     {"id": "upnp-igd-gateway", "type": "ROUTER", "confidence": "HIGH", "reason": "Шлюз сети и UPnP-интернет-шлюз", "gateway": true, "deviceType": "InternetGatewayDevice"},
     {"id": "gateway", "type": "ROUTER", "confidence": "MEDIUM", "reason": "Адрес шлюза сети", "gateway": true},
@@ -55,6 +55,25 @@
     {"id": "samsung-phone-name", "type": "PHONE", "confidence": "MEDIUM", "reason": "Samsung с именем телефона Galaxy/Android", "vendor": "Samsung", "name": "galaxy|android|SM-[A-Z]\\d"},
     {"id": "android-name", "type": "PHONE", "confidence": "MEDIUM", "reason": "Имя Android-устройства", "name": "^android[-_]|galaxy|pixel|redmi|^(oneplus|honor|huawei)"},
     {"id": "adb-wifi", "type": "PHONE", "confidence": "LOW", "reason": "Отладка Android по Wi-Fi (телефон или планшет)", "service": ["_adb-tls-connect._tcp", "_adb-tls-pairing._tcp"]},
-    {"id": "console", "type": "CONSOLE", "confidence": "MEDIUM", "reason": "Имя игровой приставки", "name": "playstation|ps[45]|xbox|nintendo|switch"}
+    {"id": "console", "type": "CONSOLE", "confidence": "MEDIUM", "reason": "Имя игровой приставки", "name": "playstation|ps[45]|xbox|nintendo|switch"},
+
+    {"id": "http-synology", "type": "NAS", "confidence": "HIGH", "reason": "Веб-интерфейс или сертификат Synology", "http": "Synology"},
+    {"id": "http-qnap", "type": "NAS", "confidence": "HIGH", "reason": "Веб-интерфейс QNAP", "http": "QNAP|QTS"},
+    {"id": "http-printer", "type": "PRINTER", "confidence": "HIGH", "reason": "Веб-интерфейс принтера", "http": "LaserJet|OfficeJet|DeskJet|EPSON|Brother|Canon|Kyocera|Xerox|Pantum|Ricoh"},
+    {"id": "http-camera", "type": "CAMERA", "confidence": "MEDIUM", "reason": "Веб-интерфейс IP-камеры или регистратора", "http": "hikvision|dahua|NETSurveillance|IP ?Cam|webcam|DVR|NVR"},
+    {"id": "http-router", "type": "ROUTER", "confidence": "MEDIUM", "reason": "Веб-интерфейс роутера", "http": "router|RouterOS|keenetic|TP-?LINK|mikrotik|OpenWrt|LuCI|ZyXEL|ASUSWRT"},
+    {"id": "http-airplay", "type": "SMART_HOME", "confidence": "LOW", "reason": "Приёмник AirPlay (Mac, Apple TV или колонка)", "http": "^AirTunes/"},
+    {"id": "port-printer", "type": "PRINTER", "confidence": "MEDIUM", "reason": "Открыт порт печати (9100, IPP 631 или LPD 515)", "port": [9100, 515]},
+    {"id": "port-ipp", "type": "PRINTER", "confidence": "LOW", "reason": "Открыт IPP 631 (принтер или сервер печати)", "port": [631]},
+    {"id": "port-dvr", "type": "CAMERA", "confidence": "MEDIUM", "reason": "Порт видеорегистратора (Dahua 37777, XMEye 34567)", "port": [37777, 34567]},
+    {"id": "port-rtsp", "type": "CAMERA", "confidence": "LOW", "reason": "Открыт RTSP (камера или медиасервер)", "port": [554, 8554]},
+    {"id": "port-rdp", "type": "COMPUTER", "confidence": "MEDIUM", "reason": "Открыт RDP 3389 (Windows)", "port": [3389]},
+    {"id": "port-windows", "type": "COMPUTER", "confidence": "MEDIUM", "reason": "Порты Windows (RPC 135, оптимизация доставки 7680)", "port": [135, 7680]},
+    {"id": "port-iphone", "type": "PHONE", "confidence": "MEDIUM", "reason": "Порт синхронизации iPhone/iPad (62078)", "port": [62078]},
+    {"id": "port-androidtv", "type": "TV", "confidence": "HIGH", "reason": "Порт Android TV Remote (6466)", "port": [6466]},
+    {"id": "port-roku", "type": "TV", "confidence": "MEDIUM", "reason": "Roku ECP (8060)", "port": [8060]},
+    {"id": "port-cast", "type": "TV", "confidence": "LOW", "reason": "Порты Google Cast (8008/8009)", "port": [8009]},
+    {"id": "port-home-assistant", "type": "SMART_HOME", "confidence": "MEDIUM", "reason": "Веб-интерфейс Home Assistant (8123)", "port": [8123]},
+    {"id": "port-ssh", "type": "COMPUTER", "confidence": "LOW", "reason": "Открыт SSH 22", "port": [22]}
   ]
 }

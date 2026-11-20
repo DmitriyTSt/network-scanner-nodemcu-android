@@ -185,5 +185,8 @@ fun protocolErrorText(code: String, fallback: String): String = when (code) {
     "USB_DISCONNECTED" -> stringResource(R.string.err_USB_DISCONNECTED)
     "BOARD_REBOOTED" -> stringResource(R.string.err_BOARD_REBOOTED)
     "INVALID_ARGUMENT" -> stringResource(R.string.err_INVALID_ARGUMENT)
+    "HOST_UNREACHABLE" -> stringResource(R.string.err_HOST_UNREACHABLE)
+    "INTERNAL_ERROR" -> stringResource(R.string.err_INTERNAL_ERROR)
+    "OPERATION_NOT_ACTIVE" -> stringResource(R.string.err_OPERATION_NOT_ACTIVE)
     else -> if (fallback.isNotBlank()) "$code: $fallback" else code
 }

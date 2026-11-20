@@ -26,6 +26,8 @@ data class DeviceItem(
     val recognition: Recognition? = null,
     /** IP из последнего скана, где устройство найдено, по возрастанию. Первый — [DeviceEntity.currentIp]. */
     val ips: List<String> = listOf(device.currentIp),
+    /** Известные открытые TCP-порты по возрастанию. */
+    val ports: List<DevicePortEntity> = emptyList(),
 ) {
     /** Сколько ещё IP у устройства кроме показываемого (провод + Wi-Fi и т.п.). */
     val extraIps: Int get() = (ips.size - 1).coerceAtLeast(0)
@@ -75,12 +77,14 @@ class HistoryRepository(
             dao.observeServices(networkId),
             dao.observeAttrs(networkId),
             dao.observeCurrentIps(networkId),
-        ) { n, s, a, ips ->
+            dao.observeNetworkPorts(networkId),
+        ) { n, s, a, ips, ports ->
             Extra(
                 n.groupBy { it.deviceId },
                 s.groupBy { it.deviceId },
                 a.groupBy { it.deviceId },
                 ips.groupBy({ it.deviceId }, { it.ip }),
+                ports.groupBy { it.deviceId }.mapValues { (_, v) -> v.sortedBy { it.port } },
             )
         }
         return combine(base, extra) { raw, ex ->
@@ -93,6 +97,7 @@ class HistoryRepository(
                 val names = ex.names[d.id].orEmpty()
                 val services = ex.services[d.id].orEmpty()
                 val attrs = ex.attrs[d.id].orEmpty()
+                val ports = ex.ports[d.id].orEmpty()
                 val facts = DeviceFacts(
                     vendor = vendor,
                     randomMac = MacAddress.isRandom(d.mac),
@@ -100,10 +105,12 @@ class HistoryRepository(
                     names = names,
                     services = services,
                     attrs = attrs,
+                    ports = ports,
                 )
                 DeviceItem(
                     d, vendor, presence, names, services, attrs, NameChooser.pick(names, attrs), rec.recognize(facts),
                     ips = currentIps(d, ex.ips[d.id].orEmpty()),
+                    ports = ports,
                 )
             }
             NetworkSnapshot(raw.network, raw.lastScan, items, raw.found)
@@ -120,6 +127,8 @@ class HistoryRepository(
     fun ipHistory(deviceId: Long): Flow<List<IpHistoryEntity>> = dao.observeIpHistory(deviceId)
 
     fun macs(deviceId: Long): Flow<List<String>> = dao.observeMacs(deviceId)
+
+    fun lastPortScan(deviceId: Long): Flow<PortScanEntity?> = dao.observeLastPortScan(deviceId)
 
     suspend fun vendor(mac: String?): String? = oui.vendor(mac)
 
@@ -144,6 +153,7 @@ class HistoryRepository(
         val services: Map<Long, List<DeviceServiceEntity>>,
         val attrs: Map<Long, List<DeviceAttrEntity>>,
         val ips: Map<Long, List<String>>,
+        val ports: Map<Long, List<DevicePortEntity>>,
     )
 }
 

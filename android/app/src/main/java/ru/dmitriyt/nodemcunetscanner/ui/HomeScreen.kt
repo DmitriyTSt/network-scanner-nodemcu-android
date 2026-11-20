@@ -50,6 +50,8 @@ fun HomeScreen(
     onOpenNetworks: () -> Unit,
     onStartScan: () -> Unit,
     onOpenNetwork: (Long) -> Unit,
+    onOpenDevice: (Long) -> Unit,
+    onCancelOperation: () -> Unit,
 ) {
     var confirmLargeScan by remember { mutableStateOf(false) }
     val startScan = {
@@ -68,6 +70,9 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (state.ports?.running == true) {
+                item(key = "ports") { PortScanBanner(state, onOpenDevice, onCancelOperation) }
+            }
             item(key = "board") { BoardCard(state, onGrantUsb, onRetryHandshake, onOpenAppSettings) }
             if (state.board != null) {
                 item(key = "wifi") { WifiCard(state, profileError, onOpenNetworks, startScan) }

@@ -51,9 +51,11 @@ import ru.dmitriyt.nodemcunetscanner.data.Confidence
 import ru.dmitriyt.nodemcunetscanner.data.DeviceItem
 import ru.dmitriyt.nodemcunetscanner.data.HistoryMerger.Presence
 import ru.dmitriyt.nodemcunetscanner.data.IpHistoryEntity
+import ru.dmitriyt.nodemcunetscanner.data.ServiceRules
 import ru.dmitriyt.nodemcunetscanner.session.Phase
 import ru.dmitriyt.nodemcunetscanner.session.PingState
 import ru.dmitriyt.nodemcunetscanner.session.PingStatus
+import ru.dmitriyt.nodemcunetscanner.session.PortProfile
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 
 /** Имя для заголовков: пользовательское → сетевое → производитель → «Неизвестное устройство». */
@@ -69,6 +71,9 @@ fun DeviceScreen(
     onUseName: (String) -> Unit,
     onPing: () -> Unit,
     onCancelPing: () -> Unit,
+    serviceRules: ServiceRules,
+    onStartPorts: (PortProfile, Int, Int) -> Unit,
+    onCancelOperation: () -> Unit,
     loadCandidates: suspend () -> List<DeviceItem>,
     onMerge: (otherId: Long) -> Unit,
 ) {
@@ -126,6 +131,7 @@ fun DeviceScreen(
             if (item.services.isNotEmpty()) item(key = "services") { ServicesCard(item) }
             if (item.attrs.isNotEmpty()) item(key = "details") { DetailsCard(item) }
             item(key = "ping") { PingCard(state, ui, onPing, onCancelPing) }
+            item(key = "ports") { PortsCard(state, ui, serviceRules, onStartPorts, onCancelOperation) }
             val ips = collapseIpHistory(ui.ipHistory)
             // Одновременные IP (провод + Wi-Fi) уже в карточке; история — когда есть что-то ещё.
             if (ips.size > item.ips.size) {
@@ -442,6 +448,7 @@ private fun PingCard(state: SessionState, ui: DeviceUi, onPing: () -> Unit, onCa
             running -> null
             !onNetwork -> stringResource(R.string.ping_unavailable_network, network?.ssid ?: "")
             state.board?.canPing != true -> stringResource(R.string.ping_unsupported)
+            state.busy != null -> busyText(state.busy!!)
             state.phase != Phase.READY -> stringResource(R.string.ping_busy)
             else -> null
         }

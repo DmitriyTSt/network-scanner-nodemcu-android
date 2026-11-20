@@ -1,5 +1,5 @@
 // Прошивка NodeMCU для network-scanner: USB JSON Lines (docs/protocol.md).
-// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick|full), ping_start, cancel.
+// Команды: hello, wifi_status, wifi_scan, wifi_connect, scan_start(quick|full), ping_start, ports_start, cancel.
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -9,6 +9,7 @@
 #include "line_reader.h"
 #include "output.h"
 #include "ping.h"
+#include "port_scan.h"
 #include "scanner.h"
 #include "subnet.h"
 #include "wifi_ctl.h"
@@ -16,7 +17,7 @@
 
 namespace {
 
-enum class OpKind { None, WifiConnect, WifiScan, Scan, Ping };
+enum class OpKind { None, WifiConnect, WifiScan, Scan, Ping, Ports };
 
 struct Operation {
   OpKind kind = OpKind::None;
@@ -30,6 +31,7 @@ WifiCtl wifi;
 Scanner scanner;
 WifiScan wifi_scan;
 Ping ping;
+PortScan port_scan;
 Operation op;
 bool hello_done = false;
 
@@ -44,6 +46,7 @@ void finishOp() {
   if (op.kind == OpKind::Scan) scanner.stop();
   if (op.kind == OpKind::WifiScan) wifi_scan.stop();
   if (op.kind == OpKind::Ping) ping.stop();
+  if (op.kind == OpKind::Ports) port_scan.stop();
   op.kind = OpKind::None;
   op.id[0] = 0;
 }
@@ -88,6 +91,7 @@ void cmdHello(const char* id, JsonObjectConst data) {
   caps.add("scan_full");
   caps.add("rdns");
   caps.add("scan_hints");
+  caps.add("ports");
   result(id, d.as<JsonVariantConst>());
 }
 
@@ -225,6 +229,59 @@ void cmdPingStart(const char* id, JsonObjectConst data) {
   beginOp(OpKind::Ping, id);
 }
 
+void cmdPortsStart(const char* id, JsonObjectConst data) {
+  uint32_t ip = 0;
+  if (!data["ip"].is<const char*>() || !netcore::parseIpv4(data["ip"].as<const char*>(), &ip)) {
+    out.error(id, "INVALID_ARGUMENT", "ip must be an IPv4 address string", false);
+    return;
+  }
+  const char* profile = data["profile"] | "";
+  PortScan::Profile p;
+  long from = 1, to = 65535;
+  if (strcmp(profile, "popular") == 0) {
+    p = PortScan::Profile::Popular;
+  } else if (strcmp(profile, "all") == 0) {
+    p = PortScan::Profile::All;
+  } else if (strcmp(profile, "range") == 0) {
+    p = PortScan::Profile::Range;
+    if (!intInRange(data["from"], 1, 65535, &from) || !intInRange(data["to"], 1, 65535, &to) || from > to) {
+      out.error(id, "INVALID_ARGUMENT", "from and to must be integers 1-65535, from <= to", false);
+      return;
+    }
+  } else {
+    out.error(id, "INVALID_ARGUMENT", "profile must be popular, range or all", false);
+    return;
+  }
+  uint8_t mac[6];
+  bool has_mac = false;
+  JsonVariantConst mv = data["mac"];
+  if (!mv.isNull()) {
+    if (!mv.is<const char*>() || !netcore::parseMac(mv.as<const char*>(), mac)) {
+      out.error(id, "INVALID_ARGUMENT", "mac must be aa:bb:cc:dd:ee:ff", false);
+      return;
+    }
+    has_mac = true;
+  }
+  if (!wifi.connected()) {
+    out.error(id, "NOT_READY", "Wi-Fi is not connected", true);
+    return;
+  }
+  uint32_t self = __builtin_bswap32(uint32_t(WiFi.localIP()));
+  uint32_t mask = __builtin_bswap32(uint32_t(WiFi.subnetMask()));
+  netcore::Subnet subnet;
+  if (!netcore::Subnet::fromIpMask(self, mask, &subnet) || !subnet.contains(ip) || ip == self) {
+    out.error(id, "INVALID_ARGUMENT", "ip must be another host in the board subnet", false);
+    return;
+  }
+  port_scan.start(id, wifi.staNetif(), ip, has_mac ? mac : nullptr, p, uint16_t(from), uint16_t(to));
+  beginOp(OpKind::Ports, id);
+  JsonDocument d;
+  d["stage"] = "ports";
+  d["completed"] = 0;
+  d["total"] = p == PortScan::Profile::Popular ? netcore::popularPortCount() : uint32_t(to - from + 1);
+  opEvent("progress", d.as<JsonVariantConst>(), false);
+}
+
 void cmdCancel(const char* id, JsonObjectConst data) {
   const char* target = data["target_id"] | "";
   if (op.kind == OpKind::None || strcmp(target, op.id) != 0) {
@@ -241,6 +298,8 @@ void cmdCancel(const char* id, JsonObjectConst data) {
   } else if (op.kind == OpKind::Ping) {
     d["sent"] = ping.stats().sent();
     d["received"] = ping.stats().received();
+  } else if (op.kind == OpKind::Ports) {
+    port_scan.fillCounters(d.to<JsonObject>());
   } else if (op.kind == OpKind::WifiConnect) {
     wifi.cancel();
   }
@@ -276,7 +335,7 @@ void handleLine(char* line, size_t len) {
   JsonObject data = doc["data"].as<JsonObject>();
   bool known = !strcmp(name, "hello") || !strcmp(name, "wifi_status") || !strcmp(name, "wifi_connect") ||
                !strcmp(name, "scan_start") || !strcmp(name, "cancel") || !strcmp(name, "wifi_scan") ||
-               !strcmp(name, "ping_start");
+               !strcmp(name, "ping_start") || !strcmp(name, "ports_start");
   if (!known) {
     out.error(id, "INVALID_COMMAND", "Unknown command", false);
   } else if (strcmp(name, "hello") == 0) {
@@ -297,6 +356,8 @@ void handleLine(char* line, size_t len) {
     cmdWifiScan(id);
   } else if (strcmp(name, "ping_start") == 0) {
     cmdPingStart(id, data);
+  } else if (strcmp(name, "ports_start") == 0) {
+    cmdPortsStart(id, data);
   }
   wipeString(doc["data"]["password"]);
 }
@@ -377,6 +438,21 @@ void stepOperation() {
       }
       break;
     }
+    case OpKind::Ports: {
+      PortScan::Status s = port_scan.step(out, &code, &message);
+      if (s == PortScan::Status::Failed) {
+        failOp(code, message, true);
+        return;
+      }
+      if (s == PortScan::Status::Done) {
+        JsonDocument d;
+        port_scan.fillDone(d.to<JsonObject>(), out.highWater());
+        opEvent("done", d.as<JsonVariantConst>(), true);
+        finishOp();
+        return;
+      }
+      break;
+    }
     case OpKind::Ping: {
       bool overflow = false;
       Ping::Status s = ping.step(out, &overflow);
@@ -423,7 +499,7 @@ void heartbeat() {
 void checkWifiLost() {
   if (!wifi.takeLost()) return;
   out.event("wifi_lost", nullptr, JsonVariantConst(), true);
-  if (op.kind == OpKind::Scan || op.kind == OpKind::Ping) {
+  if (op.kind == OpKind::Scan || op.kind == OpKind::Ping || op.kind == OpKind::Ports) {
     failOp("WIFI_LOST", "Wi-Fi connection lost during operation", true);
   }
 }

@@ -73,4 +73,23 @@ constexpr uint8_t kPingMaxCount = 20;
 constexpr uint32_t kPingMinMs = 200;   // interval_ms и timeout_ms
 constexpr uint32_t kPingMaxMs = 5000;
 
+// ports_start: TCP connect scan одного узла.
+// lwip2 в Arduino core собран с MEMP_NUM_TCP_PCB = 5: окно 4 оставляет один pcb
+// про запас. Таймаут меньше начального RTO SYN в lwIP (3 с): повторных SYN нет.
+constexpr uint8_t kPortWindow = 4;
+constexpr uint32_t kPortTimeoutMs = 600;
+constexpr uint8_t kPortArpAttempts = 3;         // ARP-проверка цели перед сканом
+constexpr uint32_t kPortArpWaitMs = 500;
+constexpr size_t kPortEventReserve = 512;       // свободное место очереди для нового connect
+constexpr uint32_t kQueueStallMs = 10000;       // очередь не освобождается — QUEUE_OVERFLOW
+constexpr uint32_t kPortPcbStallMs = 5000;      // нет свободного pcb — OUT_OF_MEMORY
+// Таймауты повторяются один раз в конце прохода: на Wi-Fi теряются отдельные SYN/SYN-ACK
+// (на NAS 41 таймаут из 65535 при остальных RST). Больше kPortRetryMax — узел, скорее
+// всего, молча отбрасывает пакеты, повторять бессмысленно.
+constexpr uint8_t kPortRetryMax = 64;
+// Пробы сервисов (HTTP/TLS) на открытых портах в конце операции.
+constexpr uint8_t kMaxServiceProbes = 8;
+constexpr size_t kTlsCertBuffer = 4096;
+constexpr uint32_t kMinHeapForProbe = 9000;
+
 }  // namespace cfg

@@ -2,8 +2,7 @@
 
 #include "config.h"
 
-bool HttpFetch::start(uint32_t ip, uint16_t port, const char* path, const char* body, const char* content_type,
-                      const char* extra_header, netcore::XmlExtractor* sink) {
+bool HttpFetch::connect(uint32_t ip, uint16_t port, netcore::StreamSink* sink) {
   stop();
   sink_ = sink;
   bytes_ = 0;
@@ -15,6 +14,19 @@ bool HttpFetch::start(uint32_t ip, uint16_t port, const char* path, const char* 
     return false;
   }
   client_.setNoDelay(true);
+  return true;
+}
+
+bool HttpFetch::startRaw(uint32_t ip, uint16_t port, const uint8_t* data, size_t len, netcore::StreamSink* sink) {
+  if (!connect(ip, port, sink)) return false;
+  client_.write(data, len);
+  active_ = true;
+  return true;
+}
+
+bool HttpFetch::start(uint32_t ip, uint16_t port, const char* path, const char* body, const char* content_type,
+                      const char* extra_header, netcore::StreamSink* sink) {
+  if (!connect(ip, port, sink)) return false;
   char host[24];
   snprintf(host, sizeof(host), "%u.%u.%u.%u:%u", unsigned(ip >> 24), unsigned((ip >> 16) & 0xFF),
            unsigned((ip >> 8) & 0xFF), unsigned(ip & 0xFF), unsigned(port));

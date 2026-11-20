@@ -9,8 +9,10 @@ import kotlinx.coroutines.launch
 import ru.dmitriyt.nodemcunetscanner.data.AppDatabase
 import ru.dmitriyt.nodemcunetscanner.data.HistoryRepository
 import ru.dmitriyt.nodemcunetscanner.data.OuiDatabase
+import ru.dmitriyt.nodemcunetscanner.data.PortRecorder
 import ru.dmitriyt.nodemcunetscanner.data.Recognizer
 import ru.dmitriyt.nodemcunetscanner.data.ScanRecorder
+import ru.dmitriyt.nodemcunetscanner.data.ServiceRules
 import ru.dmitriyt.nodemcunetscanner.session.BoardSession
 import ru.dmitriyt.nodemcunetscanner.usb.UsbBoardConnector
 import ru.dmitriyt.nodemcunetscanner.wifi.WifiProfileStore
@@ -30,6 +32,9 @@ class ScannerApp : Application() {
     lateinit var history: HistoryRepository
         private set
 
+    /** Подписи сервисов открытых портов (assets/service_rules.json). */
+    val serviceRules: ServiceRules by lazy { ServiceRules.load(assets.open("service_rules.json")) }
+
     override fun onCreate() {
         super.onCreate()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -41,6 +46,7 @@ class ScannerApp : Application() {
         history = HistoryRepository(db.history(), oui) { rules.value }
         session = BoardSession(scope, appVersion = BuildConfig.VERSION_NAME, log = log)
         ScanRecorder(db.history(), scope, log).start(session.scanEvents)
+        PortRecorder(db.history(), scope, log).start(session.portEvents)
         connector = UsbBoardConnector(this, session, log)
         profiles = WifiProfileStore(db.profiles())
         scope.launch(Dispatchers.IO) { WifiProfileStore.deleteLegacyDataStore(this@ScannerApp) }

@@ -55,6 +55,12 @@ sealed interface BoardEvent {
     /** Ответ или таймаут одного пакета ping: [rttMs] = null при `timeout`. */
     data class PingSample(override val id: String?, val seq: Int, val status: String, val rttMs: Double?) : BoardEvent
 
+    /** Результат проверки порта: прошивка шлёт только `open` и `error`, остальное — счётчиками в итоге. */
+    data class PortResult(override val id: String?, val port: Int, val state: String, val serviceGuess: String?) : BoardEvent
+
+    /** HTTP/TLS-наблюдение на открытом порту (`source` = `http` или `tls`). */
+    data class PortInfo(override val id: String?, val port: Int, val source: String, val fields: JsonObject) : BoardEvent
+
     data class Heartbeat(override val id: String?) : BoardEvent
 
     data class Done(override val id: String?, val data: JsonObject) : BoardEvent

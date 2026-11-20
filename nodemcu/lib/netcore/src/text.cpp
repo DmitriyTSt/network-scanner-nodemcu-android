@@ -50,6 +50,37 @@ size_t copyText(char* dst, size_t cap, const char* src, size_t len) {
   return n;
 }
 
+void utf8Sanitize(char* s) {
+  size_t i = 0;
+  while (s[i]) {
+    uint8_t c = uint8_t(s[i]);
+    size_t need = c < 0x80 ? 0 : (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 4;
+    bool ok = need < 4 && !(c == 0xC0 || c == 0xC1);
+    for (size_t k = 1; ok && k <= need; k++) ok = (uint8_t(s[i + k]) & 0xC0) == 0x80;
+    if (!ok) {
+      s[i++] = '?';
+      continue;
+    }
+    i += need + 1;
+  }
+}
+
+void collapseSpaces(char* s) {
+  size_t w = 0;
+  bool space = false;
+  for (size_t r = 0; s[r]; r++) {
+    char c = s[r];
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+      space = true;
+      continue;
+    }
+    if (space && w > 0) s[w++] = ' ';
+    space = false;
+    s[w++] = c;
+  }
+  s[w] = 0;
+}
+
 void trimSpaces(char* s) {
   size_t n = strlen(s);
   while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = 0;

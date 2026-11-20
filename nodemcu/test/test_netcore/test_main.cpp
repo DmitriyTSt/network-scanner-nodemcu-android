@@ -259,6 +259,7 @@ void test_tenths_rounding_and_format() {
 }
 
 void runEnrichTests();
+void runPortTests();
 
 int main(int, char**) {
   UNITY_BEGIN();
@@ -281,5 +282,6 @@ int main(int, char**) {
   RUN_TEST(test_ping_stats_reset_clears_minmax);
   RUN_TEST(test_tenths_rounding_and_format);
   runEnrichTests();
+  runPortTests();
   return UNITY_END();
 }

@@ -526,6 +526,135 @@ class BoardSessionTest {
         assertNull(cmd["hints"])
     }
 
+    @Test
+    fun `port scan streams open ports info and counts`() = runTest {
+        val s = connectedSession(caps = PORT_CAPS)
+        val link = currentLink
+        val events = mutableListOf<BoardSession.PortEvent>()
+        backgroundScope.launch { s.portEvents.collect { events += it } }
+        assertTrue(s.startPortScan(7, "192.168.1.50", "02:11:22:33:44:55", PortProfile.RANGE, 20, 100))
+        runCurrent()
+        val cmd = link.sent.last { it["name"]!!.jsonPrimitive.content == "ports_start" }["data"]!!.jsonObject
+        assertEquals("range", cmd["profile"]!!.jsonPrimitive.content)
+        assertEquals(20, cmd["from"]!!.jsonPrimitive.content.toInt())
+        assertEquals("02:11:22:33:44:55", cmd["mac"]!!.jsonPrimitive.content)
+        assertEquals(Phase.PORT_SCANNING, s.state.value.phase)
+        assertEquals(BoardBusy.Ports("192.168.1.50", 7), s.state.value.busy)
+        // Плата занята: ping и второй скан портов не стартуют.
+        assertFalse(s.startPing("192.168.1.50"))
+        assertFalse(s.startPortScan(7, "192.168.1.50", null, PortProfile.POPULAR))
+        assertFalse(s.startScan())
+
+        val id = link.lastId("ports_start")
+        link.emit("progress", id, """{"stage":"ports","completed":40,"total":81}""")
+        link.emit("port_result", id, """{"port":80,"state":"open","service_guess":"http"}""")
+        link.emit("port_result", id, """{"port":22,"state":"open","service_guess":"ssh"}""")
+        link.emit("port_result", id, """{"port":23,"state":"error"}""")
+        link.emit("port_info", id, """{"port":80,"source":"http","fields":{"status":200,"server":"nginx","title":"NAS"}}""")
+        link.emit("done", id, """{"checked":81,"open":2,"closed":70,"timeouts":8,"errors":1,"profile":"range"}""")
+        runCurrent()
+        val p = s.state.value.ports!!
+        assertEquals(PortScanStatus.DONE, p.status)
+        assertEquals(listOf(22, 80), p.open.map { it.port })
+        assertEquals("nginx", p.open[1].details?.httpServer)
+        assertEquals(listOf(23), p.errorPorts)
+        assertEquals(PortCounts(81, 2, 70, 8, 1), p.counts)
+        assertFalse(p.partial)
+        assertEquals(Phase.READY, s.state.value.phase)
+        assertNull(s.state.value.busy)
+
+        val started = events[0] as BoardSession.PortEvent.Started
+        assertEquals(7, started.deviceId)
+        assertEquals(20 to 100, started.from to started.to)
+        assertEquals(2, events.count { it is BoardSession.PortEvent.Open })
+        assertEquals(1, events.count { it is BoardSession.PortEvent.Info })
+        assertEquals(PortScanStatus.DONE, (events.last() as BoardSession.PortEvent.Finished).status)
+    }
+
+    @Test
+    fun `port scan cancel, errors and usb loss are partial`() = runTest {
+        val s = connectedSession(caps = PORT_CAPS)
+        var link = currentLink
+        assertFalse(s.startPortScan(1, "192.168.1.50", null, PortProfile.RANGE, 100, 20))
+        assertTrue(s.startPortScan(1, "192.168.1.50", null, PortProfile.ALL))
+        runCurrent()
+        val cmd = link.sent.last { it["name"]!!.jsonPrimitive.content == "ports_start" }["data"]!!.jsonObject
+        assertNull(cmd["from"])
+        var id = link.lastId("ports_start")
+        s.cancelOperation()
+        runCurrent()
+        assertTrue(s.state.value.ports!!.cancelRequested)
+        link.emit("cancelled", id, """{"checked":42,"open":1,"closed":41,"timeouts":0,"errors":0}""")
+        runCurrent()
+        assertEquals(PortScanStatus.CANCELLED, s.state.value.ports!!.status)
+        assertEquals(42, s.state.value.ports!!.counts!!.checked)
+        assertTrue(s.state.value.ports!!.partial)
+
+        // Узел не ответил на ARP.
+        assertTrue(s.startPortScan(1, "192.168.1.51", null, PortProfile.POPULAR))
+        runCurrent()
+        id = link.lastId("ports_start")
+        link.emit("error", id, """{"code":"HOST_UNREACHABLE","message":"m","retryable":true}""")
+        runCurrent()
+        assertEquals("HOST_UNREACHABLE", s.state.value.ports!!.failureCode)
+        assertEquals(Phase.READY, s.state.value.phase)
+
+        // Потеря Wi-Fi.
+        assertTrue(s.startPortScan(1, "192.168.1.51", null, PortProfile.POPULAR))
+        runCurrent()
+        id = link.lastId("ports_start")
+        link.emit("wifi_lost", null)
+        runCurrent()
+        assertEquals(Phase.PORT_SCANNING, s.state.value.phase)
+        link.emit("error", id, """{"code":"WIFI_LOST","message":"lost","retryable":true}""")
+        runCurrent()
+        assertEquals(Phase.WIFI_PROFILE_REQUIRED, s.state.value.phase)
+        assertEquals(PortScanStatus.FAILED, s.state.value.ports!!.status)
+
+        // USB отключён во время скана.
+        val s2 = connectedSession(caps = PORT_CAPS)
+        link = currentLink
+        val events = mutableListOf<BoardSession.PortEvent>()
+        backgroundScope.launch { s2.portEvents.collect { events += it } }
+        assertTrue(s2.startPortScan(1, "192.168.1.50", null, PortProfile.POPULAR))
+        runCurrent()
+        link.emit("progress", link.lastId("ports_start"), """{"stage":"ports","completed":40,"total":105}""")
+        runCurrent()
+        s2.detach()
+        runCurrent()
+        assertEquals("USB_DISCONNECTED", s2.state.value.ports!!.failureCode)
+        val finished = events.last() as BoardSession.PortEvent.Finished
+        assertEquals("USB_DISCONNECTED", finished.failureCode)
+        // Итога платы нет — проверенное берётся из последнего progress.
+        assertNull(finished.counts)
+        assertEquals(40, finished.checked)
+    }
+
+    @Test
+    fun `port scan heartbeat keeps long scan alive and silence fails it`() = runTest {
+        val s = connectedSession(caps = PORT_CAPS)
+        val link = currentLink
+        assertTrue(s.startPortScan(1, "192.168.1.50", null, PortProfile.ALL))
+        runCurrent()
+        val id = link.lastId("ports_start")
+        repeat(5) {
+            advanceTimeBy(2_000)
+            link.emit("heartbeat", id, """{"state":"running"}""")
+            runCurrent()
+        }
+        assertEquals(PortScanStatus.RUNNING, s.state.value.ports!!.status)
+        advanceTimeBy(6_100)
+        runCurrent()
+        assertEquals("USB_TIMEOUT", s.state.value.ports!!.failureCode)
+    }
+
+    @Test
+    fun `port scan unavailable on old firmware`() = runTest {
+        val s = connectedSession()
+        assertFalse(s.state.value.board!!.canScanPorts)
+        assertFalse(s.startPortScan(1, "192.168.1.50", null, PortProfile.POPULAR))
+    }
+
     private lateinit var currentLink: FakeLink
 
     private fun TestScope.connectedSession(caps: String = "\"wifi_scan\",\"ping\""): BoardSession {
@@ -539,6 +668,7 @@ class BoardSessionTest {
 
     private companion object {
         const val FULL_CAPS = "\"wifi_scan\",\"ping\",\"scan_full\",\"scan_hints\""
+        const val PORT_CAPS = "\"wifi_scan\",\"ping\",\"ports\""
         const val WIFI_JSON =
             """{"state":"connected","ssid":"HomeWiFi","ip":"192.168.1.34","mask":"255.255.255.0",""" +
                 """"gateway":"192.168.1.1","dns":["192.168.1.1"],"rssi":-61,"mac":"60:01:94:00:00:01"}"""

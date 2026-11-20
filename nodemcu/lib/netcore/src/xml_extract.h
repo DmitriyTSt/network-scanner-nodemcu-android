@@ -3,6 +3,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "stream_sink.h"
+
 namespace netcore {
 
 // Потоковое извлечение текста заданных элементов XML без построения дерева:
@@ -11,18 +13,18 @@ namespace netcore {
 // регистра; берётся первое непустое вхождение каждого элемента; пробелы
 // схлопываются, базовые сущности (&amp; &lt; &gt; &quot; &apos; &#N; &#xN;)
 // раскрываются. Комментарии, CDATA и инструкции пропускаются.
-class XmlExtractor {
+class XmlExtractor : public StreamSink {
  public:
   static constexpr uint8_t kMaxTags = 8;
   static constexpr size_t kMaxValue = 192;  // XAddrs может содержать IPv6 и IPv4 адреса
 
   // tags должны жить, пока используется экстрактор.
   void reset(const char* const* tags, uint8_t count);
-  void feed(const char* data, size_t len);
+  void feed(const char* data, size_t len) override;
 
   bool has(uint8_t i) const { return i < count_ && found_[i]; }
   const char* value(uint8_t i) const { return has(i) ? values_[i] : ""; }
-  bool complete() const;
+  bool complete() const override;
 
  private:
   enum class State : uint8_t { Text, Lt, Name, Attrs, Skip, Capture };

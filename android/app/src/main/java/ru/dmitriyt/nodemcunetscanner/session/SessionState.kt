@@ -1,5 +1,6 @@
 package ru.dmitriyt.nodemcunetscanner.session
 
+import ru.dmitriyt.nodemcunetscanner.data.PortDetails
 import ru.dmitriyt.nodemcunetscanner.data.subnetOf
 
 /** Фаза сеанса (docs/architecture.md, раздел 5). */
@@ -12,6 +13,7 @@ enum class Phase {
     READY,
     SCANNING,
     PINGING,
+    PORT_SCANNING,
 }
 
 /** Проблема на уровне USB/связи с платой — отображается отдельно от ошибок Wi-Fi. */
@@ -36,12 +38,14 @@ data class BoardInfo(
     val canPing: Boolean get() = CAP_PING in capabilities
     val canFullScan: Boolean get() = CAP_SCAN_FULL in capabilities
     val canHints: Boolean get() = CAP_SCAN_HINTS in capabilities
+    val canScanPorts: Boolean get() = CAP_PORTS in capabilities
 
     companion object {
         const val CAP_WIFI_SCAN = "wifi_scan"
         const val CAP_PING = "ping"
         const val CAP_SCAN_FULL = "scan_full"
         const val CAP_SCAN_HINTS = "scan_hints"
+        const val CAP_PORTS = "ports"
     }
 }
 
@@ -154,6 +158,49 @@ data class PingState(
     val failureMessage: String? = null,
 )
 
+/** Профиль TCP-скана: набор популярных портов (версионируется в прошивке), диапазон, все 1–65535. */
+enum class PortProfile(val wire: String) { POPULAR("popular"), RANGE("range"), ALL("all") }
+
+enum class PortScanStatus { RUNNING, DONE, CANCELLED, FAILED }
+
+data class OpenPort(val port: Int, val serviceGuess: String?, val details: PortDetails? = null)
+
+/** Счётчики проверенных портов: сумма равна [checked]. `timeouts` — нет ответа, а не доказанная фильтрация. */
+data class PortCounts(val checked: Int, val open: Int, val closed: Int, val timeouts: Int, val errors: Int)
+
+data class PortScanState(
+    val requestId: String,
+    val deviceId: Long,
+    val ip: String,
+    val profile: PortProfile,
+    val from: Int,
+    val to: Int,
+    val status: PortScanStatus,
+    val startedAt: Long,
+    /** `ports` — проверка портов, `service_probe` — HTTP/TLS-пробы открытых. */
+    val stage: String? = null,
+    val completed: Int? = null,
+    val total: Int? = null,
+    val open: List<OpenPort> = emptyList(),
+    /** Порты, на которых connect завершился ошибкой (не таймаут и не RST). */
+    val errorPorts: List<Int> = emptyList(),
+    val counts: PortCounts? = null,
+    val cancelRequested: Boolean = false,
+    val failureCode: String? = null,
+    val failureMessage: String? = null,
+) {
+    val running: Boolean get() = status == PortScanStatus.RUNNING
+    val partial: Boolean get() = status == PortScanStatus.CANCELLED || status == PortScanStatus.FAILED
+}
+
+/** Чем сейчас занята плата: показывается рядом с заблокированными действиями. */
+sealed interface BoardBusy {
+    data object Connecting : BoardBusy
+    data class NetworkScan(val ssid: String) : BoardBusy
+    data class Ping(val ip: String) : BoardBusy
+    data class Ports(val ip: String, val deviceId: Long) : BoardBusy
+}
+
 data class SessionState(
     val phase: Phase = Phase.NO_USB,
     val usbProblem: UsbProblem? = null,
@@ -164,4 +211,15 @@ data class SessionState(
     val scan: ScanState? = null,
     val wifiScan: WifiScanState? = null,
     val ping: PingState? = null,
-)
+    val ports: PortScanState? = null,
+) {
+    /** Идёт длительная операция платы; null — плата свободна (или не готова). */
+    val busy: BoardBusy?
+        get() = when (phase) {
+            Phase.WIFI_CONNECTING -> BoardBusy.Connecting
+            Phase.SCANNING -> BoardBusy.NetworkScan(scan?.ssid ?: "")
+            Phase.PINGING -> BoardBusy.Ping(ping?.ip ?: "")
+            Phase.PORT_SCANNING -> ports?.let { BoardBusy.Ports(it.ip, it.deviceId) } ?: BoardBusy.Ports("", 0)
+            else -> null
+        }
+}

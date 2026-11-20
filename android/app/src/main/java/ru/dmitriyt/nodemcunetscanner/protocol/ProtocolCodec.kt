@@ -106,6 +106,18 @@ object ProtocolCodec {
             status = d.string("status") ?: "unknown",
             rttMs = d.double("rtt_ms"),
         )
+        "port_result" -> BoardEvent.PortResult(
+            id = id,
+            port = requireNotNull(d.int("port")?.takeIf { it in 1..65535 }) { "port is required" },
+            state = d.string("state") ?: "unknown",
+            serviceGuess = d.string("service_guess"),
+        )
+        "port_info" -> BoardEvent.PortInfo(
+            id = id,
+            port = requireNotNull(d.int("port")?.takeIf { it in 1..65535 }) { "port is required" },
+            source = d.string("source") ?: "unknown",
+            fields = d["fields"] as? JsonObject ?: JsonObject(emptyMap()),
+        )
         "heartbeat" -> BoardEvent.Heartbeat(id)
         "done" -> BoardEvent.Done(id, d)
         "cancelled" -> BoardEvent.Cancelled(id, d)

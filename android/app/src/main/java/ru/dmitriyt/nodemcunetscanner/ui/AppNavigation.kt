@@ -67,6 +67,8 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                 onOpenNetworks = { nav.navigate(NetworksRoute) },
                 onStartScan = { vm.startScan { nav.navigate(NetworkRoute(it)) } },
                 onOpenNetwork = { nav.navigate(NetworkRoute(it)) },
+                onOpenDevice = { nav.navigate(DeviceRoute(it)) },
+                onCancelOperation = vm::cancelOperation,
             )
         }
 
@@ -139,14 +141,21 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
             val route = entry.toRoute<DeviceRoute>()
             val dvm: DeviceViewModel = viewModel { DeviceViewModel(app, route.deviceId) }
             val ui by dvm.ui.collectAsStateWithLifecycle()
+            // Уход во время своего скана портов: остановить или оставить идти в фоне.
+            var confirmLeave by remember { mutableStateOf(false) }
+            val scanningHere = state.ports?.let { it.running && it.deviceId == route.deviceId } == true
+            BackHandler(enabled = scanningHere) { confirmLeave = true }
             DeviceScreen(
                 state = state,
                 ui = ui,
-                onBack = { nav.popBackStack() },
+                onBack = { if (scanningHere) confirmLeave = true else nav.popBackStack() },
                 onSave = dvm::save,
                 onUseName = dvm::useName,
                 onPing = dvm::startPing,
                 onCancelPing = dvm::cancelPing,
+                serviceRules = app.serviceRules,
+                onStartPorts = dvm::startPortScan,
+                onCancelOperation = dvm::cancelOperation,
                 loadCandidates = dvm::mergeCandidates,
                 onMerge = { other ->
                     dvm.merge(other) { survivor ->
@@ -159,6 +168,26 @@ fun AppNavigation(vm: MainViewModel = viewModel()) {
                     }
                 },
             )
+            if (confirmLeave) {
+                AlertDialog(
+                    onDismissRequest = { confirmLeave = false },
+                    title = { Text(stringResource(R.string.ports_stop_title)) },
+                    text = { Text(stringResource(R.string.ports_stop_text)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmLeave = false
+                            dvm.cancelOperation()
+                            nav.popBackStack()
+                        }) { Text(stringResource(R.string.action_stop)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            confirmLeave = false
+                            nav.popBackStack()
+                        }) { Text(stringResource(R.string.action_continue_background)) }
+                    },
+                )
+            }
         }
     }
 }

@@ -18,7 +18,9 @@ import ru.dmitriyt.nodemcunetscanner.data.DeviceItem
 import ru.dmitriyt.nodemcunetscanner.data.HistoryMerger
 import ru.dmitriyt.nodemcunetscanner.data.IpHistoryEntity
 import ru.dmitriyt.nodemcunetscanner.data.NetworkEntity
+import ru.dmitriyt.nodemcunetscanner.data.PortScanEntity
 import ru.dmitriyt.nodemcunetscanner.session.DeviceMerger
+import ru.dmitriyt.nodemcunetscanner.session.PortProfile
 import ru.dmitriyt.nodemcunetscanner.session.SessionState
 
 data class DeviceUi(
@@ -28,6 +30,8 @@ data class DeviceUi(
     val ipHistory: List<IpHistoryEntity>,
     /** MAC устройства, кроме текущего (после объединения). */
     val oldMacs: List<String>,
+    /** Последний скан портов из истории (с итогом и полнотой). */
+    val lastPortScan: PortScanEntity? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -44,7 +48,8 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
         snapshot,
         app.history.ipHistory(deviceId),
         app.history.macs(deviceId),
-    ) { snap, ips, macs ->
+        app.history.lastPortScan(deviceId),
+    ) { snap, ips, macs, lastPorts ->
         val item = snap?.items?.firstOrNull { it.device.id == deviceId } ?: return@combine null
         val suggestion = snap.lastScan?.let { last ->
             HistoryMerger.mergeSuggestion(item.device, snap.items.map { it.device }, last.id, snap.foundInLast)
@@ -55,6 +60,7 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
             suggestion = suggestion,
             ipHistory = ips,
             oldMacs = macs.filter { it != item.device.mac },
+            lastPortScan = lastPorts,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -64,6 +70,14 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
     }
 
     fun cancelPing() = app.session.cancelOperation()
+
+    fun startPortScan(profile: PortProfile, from: Int, to: Int) {
+        val d = ui.value?.item?.device ?: return
+        app.session.startPortScan(deviceId, d.currentIp, d.mac, profile, from, to)
+    }
+
+    /** Отмена текущей операции платы (своего скана портов или чужой, которая блокирует запуск). */
+    fun cancelOperation() = app.session.cancelOperation()
 
     fun save(name: String?, type: DeviceType?, note: String?) {
         viewModelScope.launch { app.history.saveUserFields(deviceId, name, type?.name, note) }
@@ -90,7 +104,7 @@ class DeviceViewModel(private val app: ScannerApp, private val deviceId: Long) :
         }
     }
 
-    /** Уход с карточки: ping больше не нужен. */
+    /** Уход с карточки: ping больше не нужен. Скан портов решает диалог при уходе (может идти в фоне). */
     override fun onCleared() {
         app.session.dismissPing()
     }

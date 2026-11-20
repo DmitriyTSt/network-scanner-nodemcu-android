@@ -20,14 +20,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DeviceNameEntity::class,
         DeviceServiceEntity::class,
         DeviceAttrEntity::class,
+        DevicePortEntity::class,
+        PortScanEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     autoMigrations = [
         // v2 (этап 3): имена, сервисы, атрибуты устройств; режим скана; шлюз сети.
         AutoMigration(from = 1, to = 2),
         // v3: несколько IP устройства в одном скане (PK наблюдения с IP).
         AutoMigration(from = 2, to = 3, spec = AppDatabase.V2to3::class),
+        // v4 (этап 4): открытые порты и сканы портов.
+        AutoMigration(from = 3, to = 4),
     ],
 )
 abstract class AppDatabase : RoomDatabase() {

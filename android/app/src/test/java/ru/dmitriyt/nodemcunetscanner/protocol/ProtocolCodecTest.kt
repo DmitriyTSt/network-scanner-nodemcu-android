@@ -20,6 +20,24 @@ class ProtocolCodecTest {
     }
 
     @Test
+    fun `decodes port_result and port_info`() {
+        val open = event("""{"v":1,"type":"event","name":"port_result","id":"c-30","data":{"port":443,"state":"open","service_guess":"https"}}""")
+        assertEquals(BoardEvent.PortResult("c-30", 443, "open", "https"), open)
+        val err = event("""{"v":1,"type":"event","name":"port_result","id":"c-30","data":{"port":7,"state":"error"}}""")
+        assertEquals(BoardEvent.PortResult("c-30", 7, "error", null), err)
+        val info = event(
+            """{"v":1,"type":"event","name":"port_info","id":"c-30","data":{"port":80,"source":"http","fields":{"status":200,"title":"ASUS"}}}""",
+        ) as BoardEvent.PortInfo
+        assertEquals(80, info.port)
+        assertEquals("http", info.source)
+        assertEquals(setOf("status", "title"), info.fields.keys)
+        // Порт вне 1..65535 — некорректное событие, а не падение.
+        assertTrue(
+            ProtocolCodec.decode("""{"v":1,"type":"event","name":"port_result","id":"c-30","data":{"port":0,"state":"open"}}""") is Decoded.Invalid,
+        )
+    }
+
+    @Test
     fun `encodes command envelope`() {
         val line = ProtocolCodec.encodeCommand("scan_start", "c-1-000003", buildJsonObject { put("mode", "quick") })
         assertEquals("""{"v":1,"type":"cmd","name":"scan_start","id":"c-1-000003","data":{"mode":"quick"}}""", line)
@@ -61,7 +79,7 @@ class ProtocolCodecTest {
 
     @Test
     fun `unknown event does not crash`() {
-        assertEquals(BoardEvent.Unknown("c-9", "port_info"), event("""{"v":1,"type":"event","name":"port_info","id":"c-9","data":{}}"""))
+        assertEquals(BoardEvent.Unknown("c-9", "snmp_info"), event("""{"v":1,"type":"event","name":"snmp_info","id":"c-9","data":{}}"""))
     }
 
     @Test

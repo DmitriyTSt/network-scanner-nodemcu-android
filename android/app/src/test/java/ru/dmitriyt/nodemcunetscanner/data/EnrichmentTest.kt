@@ -76,7 +76,33 @@ class RecognitionTest {
         names: List<DeviceNameEntity> = emptyList(),
         services: List<DeviceServiceEntity> = emptyList(),
         attrs: List<DeviceAttrEntity> = emptyList(),
-    ) = DeviceFacts(vendor, false, gateway, names, services, attrs)
+        ports: List<DevicePortEntity> = emptyList(),
+    ) = DeviceFacts(vendor, false, gateway, names, services, attrs, ports)
+
+    private fun port(n: Int, server: String? = null, title: String? = null, tlsOrg: String? = null) =
+        DevicePortEntity(1, n, null, 0, 0, httpStatus = server?.let { 200 }, httpServer = server, httpTitle = title, tlsOrg = tlsOrg)
+
+    @Test
+    fun `ports and web probes are hints`() {
+        // Только порт печати — принтер со средней уверенностью.
+        val printer = recognizer.recognize(facts(ports = listOf(port(9100))))
+        assertEquals("PRINTER", printer.type)
+        assertEquals(Confidence.MEDIUM, printer.confidence)
+        // Веб-интерфейс Synology — NAS с высокой.
+        val nas = recognizer.recognize(facts(ports = listOf(port(5000, "nginx", "HOME-NAS - Synology NAS"), port(22))))
+        assertEquals("NAS", nas.type)
+        assertEquals(Confidence.HIGH, nas.confidence)
+        assertTrue(recognizer.recognize(facts(ports = listOf(port(5001, tlsOrg = "Synology Inc.")))).type == "NAS")
+        // SSH сам по себе — слабая подсказка, а Raspberry Pi с Home Assistant остаётся компьютером.
+        assertEquals(Confidence.LOW, recognizer.recognize(facts(ports = listOf(port(22)))).confidence)
+        val rpi = recognizer.recognize(facts(vendor = "Raspberry Pi Trading Ltd", ports = listOf(port(22), port(8123))))
+        assertEquals("COMPUTER", rpi.type)
+        // Порт сам не перебивает сильный признак: Mac с AirPlay остаётся ноутбуком.
+        val mac = recognizer.recognize(
+            facts(attrs = listOf(attr("mdns", AttrKey.MODEL, "MacBookPro16,1")), ports = listOf(port(7000, "AirTunes/960.13.1"))),
+        )
+        assertEquals("LAPTOP", mac.type)
+    }
 
     @Test
     fun `rules file parses and every rule has a known type`() {

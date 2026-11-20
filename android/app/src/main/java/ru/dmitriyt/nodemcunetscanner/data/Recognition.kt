@@ -25,7 +25,13 @@ data class DeviceFacts(
     val names: List<DeviceNameEntity>,
     val services: List<DeviceServiceEntity>,
     val attrs: List<DeviceAttrEntity>,
+    /** Открытые TCP-порты из истории (этап 4) с HTTP/TLS-наблюдениями. */
+    val ports: List<DevicePortEntity> = emptyList(),
 ) {
+    /** Тексты HTTP/TLS-проб: Server, title, realm, CN и O сертификата. */
+    val webTexts: List<String>
+        get() = ports.flatMap { listOfNotNull(it.httpServer, it.httpTitle, it.httpRealm, it.tlsSubject, it.tlsOrg) }
+
     fun attrValues(key: String): List<String> = attrs.filter { it.key == key }.map { it.value }
 }
 
@@ -117,6 +123,10 @@ data class Rule(
     val server: String? = null,
     val gateway: Boolean? = null,
     val netbios: Boolean? = null,
+    /** Открыт любой из портов (только подсказка: порт можно открыть на чём угодно). */
+    val port: List<Int>? = null,
+    /** Регулярное выражение по HTTP Server/title/realm и CN/O TLS-сертификата. */
+    val http: String? = null,
 )
 
 class Recognizer(private val rules: RuleSet) {
@@ -140,10 +150,12 @@ class Recognizer(private val rules: RuleSet) {
         if (!anyMatch(rule.server, f.attrValues(AttrKey.SERVER))) return false
         if (rule.gateway != null && rule.gateway != f.isGateway) return false
         if (rule.netbios != null && rule.netbios != f.names.any { it.source == "netbios" }) return false
+        if (rule.port != null && f.ports.none { it.port in rule.port }) return false
+        if (!anyMatch(rule.http, f.webTexts)) return false
         // Пустое правило ни с чем не совпадает.
         return listOf(
             rule.service, rule.vendor, rule.name, rule.modelMatch, rule.manufacturer, rule.deviceType,
-            rule.wsdType, rule.server, rule.gateway, rule.netbios,
+            rule.wsdType, rule.server, rule.gateway, rule.netbios, rule.port, rule.http,
         ).any { it != null }
     }
 

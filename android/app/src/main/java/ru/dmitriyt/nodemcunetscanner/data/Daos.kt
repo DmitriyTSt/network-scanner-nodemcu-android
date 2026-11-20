@@ -218,6 +218,67 @@ interface HistoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAttr(attr: DeviceAttrEntity)
 
+    // ---- порты ----
+
+    @Query("SELECT * FROM device_port WHERE deviceId = :deviceId ORDER BY port")
+    fun observePorts(deviceId: Long): Flow<List<DevicePortEntity>>
+
+    @Query("SELECT p.* FROM device_port p JOIN device d ON d.id = p.deviceId WHERE d.networkId = :networkId")
+    fun observeNetworkPorts(networkId: Long): Flow<List<DevicePortEntity>>
+
+    @Query("SELECT * FROM device_port WHERE deviceId = :deviceId")
+    suspend fun ports(deviceId: Long): List<DevicePortEntity>
+
+    @Query("SELECT * FROM device_port WHERE deviceId = :deviceId AND port = :port")
+    suspend fun port(deviceId: Long, port: Int): DevicePortEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPort(port: DevicePortEntity)
+
+    @Query("DELETE FROM device_port WHERE deviceId = :deviceId AND port IN (:ports)")
+    suspend fun deletePorts(deviceId: Long, ports: List<Int>)
+
+    @Insert
+    suspend fun insertPortScan(scan: PortScanEntity): Long
+
+    @Query(
+        "UPDATE port_scan SET status = :status, finishedAt = :at, checked = :checked, openCount = :open, " +
+            "closedCount = :closed, timeouts = :timeouts, errors = :errors, failureCode = :code WHERE id = :id",
+    )
+    suspend fun finishPortScan(
+        id: Long,
+        status: ScanRecordStatus,
+        at: Long,
+        checked: Int?,
+        open: Int?,
+        closed: Int?,
+        timeouts: Int?,
+        errors: Int?,
+        code: String?,
+    )
+
+    @Query("UPDATE port_scan SET status = 'FAILED', finishedAt = :at, failureCode = 'INTERRUPTED' WHERE status = 'RUNNING'")
+    suspend fun failRunningPortScans(at: Long)
+
+    @Query("SELECT * FROM port_scan WHERE deviceId = :deviceId ORDER BY startedAt DESC, id DESC LIMIT 1")
+    fun observeLastPortScan(deviceId: Long): Flow<PortScanEntity?>
+
+    /** Открытый порт из скана: строка создаётся или обновляется время. */
+    @Transaction
+    suspend fun recordOpenPort(deviceId: Long, port: Int, guess: String?, now: Long) {
+        val row = port(deviceId, port)
+        upsertPort(
+            row?.copy(serviceGuess = guess ?: row.serviceGuess, lastSeenAt = now)
+                ?: DevicePortEntity(deviceId, port, guess, now, now),
+        )
+    }
+
+    @Transaction
+    suspend fun recordPortDetails(deviceId: Long, port: Int, details: PortDetails, now: Long) {
+        val row = port(deviceId, port) ?: DevicePortEntity(deviceId, port, null, now, now)
+        upsertPort(row.withDetails(details).copy(lastSeenAt = now))
+    }
+
     // ---- объединение ----
 
     @Query("UPDATE OR IGNORE observation SET deviceId = :to WHERE deviceId = :from")
@@ -240,7 +301,15 @@ interface HistoryDao {
     @Query("UPDATE OR IGNORE device_attr SET deviceId = :to WHERE deviceId = :from")
     suspend fun moveAttrs(from: Long, to: Long)
 
+    @Query("UPDATE OR IGNORE device_port SET deviceId = :to WHERE deviceId = :from")
+    suspend fun movePorts(from: Long, to: Long)
+
+    @Query("UPDATE port_scan SET deviceId = :to WHERE deviceId = :from")
+    suspend fun movePortScans(from: Long, to: Long)
+
     private suspend fun moveAll(from: Long, to: Long) {
+        movePorts(from, to)
+        movePortScans(from, to)
         moveObservations(from, to)
         moveIpHistory(from, to)
         moveMacs(from, to)

@@ -6,6 +6,7 @@
   tools/.venv/bin/python tools/nmcu.py status
   tools/.venv/bin/python tools/nmcu.py scan --cancel-after 2
   tools/.venv/bin/python tools/nmcu.py ping 192.168.1.1 --count 4 --cancel-after 2
+  tools/.venv/bin/python tools/nmcu.py ports 192.168.1.1 --profile range --from 1 --to 1024
   tools/.venv/bin/python tools/nmcu.py raw '{"v":1,"type":"cmd","name":"x","id":"c-1","data":{}}'
   tools/.venv/bin/python tools/nmcu.py session --fifo /tmp/nmcu.fifo --log /tmp/nmcu.log
 
@@ -13,7 +14,8 @@ session спрашивает SSID и пароль в терминале (пар�
 отображается и не пишется в лог), подключает плату к Wi-Fi и затем выполняет
 команды, построчно записываемые в FIFO: hello | status | scan [full] [N] [ping=<ip>] [hint=<ip>[/<mac>]] [stage=<этап>] |
 wifiscan [cancel] | ping <ip> [--count N] [--interval-ms MS] [--timeout-ms MS]
-[--cancel-after K] | wifi (повторить подключение) | raw <json> | quit.
+[--cancel-after K] | ports <ip> [--profile P] [--from A --to B] [--mac M] [--cancel-after N]
+[--cancel-stage service_probe] [--busy] | wifi (повторить подключение) | raw <json> | quit.
 scan ping=<ip> во время скана отправляет ping_start (ожидается BUSY).
 """
 
@@ -253,6 +255,79 @@ def run_ping(board, ip, count=4, interval_ms=1000, timeout_ms=1000, cancel_after
     return end, samples
 
 
+def run_ports(board, ip, profile="popular", frm=None, to=None, mac=None, cancel_after=None, cancel_stage=None,
+              busy=False):
+    """ports_start; cancel_after — cancel, когда проверено N портов; busy — во время скана
+    отправить ping_start и ports_start (ожидается BUSY)."""
+    opened = []
+    infos = []
+    other = []
+    state = {"cancelled": False, "busy_sent": False, "last": None}
+    cid = board.next_id()
+
+    def cancel():
+        if not state["cancelled"]:
+            state["cancelled"] = True
+            board.send("cancel", {"target_id": cid})
+
+    def on_event(ev):
+        if ev.get("id") != cid:
+            return
+        name = ev.get("name")
+        d = ev.get("data", {})
+        if name == "port_result":
+            (opened if d.get("state") == "open" else other).append(d)
+        elif name == "port_info":
+            infos.append(d)
+        elif name == "progress":
+            state["last"] = d
+            if busy and not state["busy_sent"]:
+                state["busy_sent"] = True
+                board.send("ping_start", {"ip": ip, "count": 1, "interval_ms": 1000, "timeout_ms": 1000})
+                board.send("ports_start", {"ip": ip, "profile": "popular"})
+            if cancel_after is not None and d.get("stage") == "ports" and (d.get("completed") or 0) >= cancel_after:
+                cancel()
+            if cancel_stage and d.get("stage") == cancel_stage:
+                cancel()
+
+    data = {"ip": ip, "profile": profile}
+    if profile == "range":
+        data["from"] = frm
+        data["to"] = to
+    if mac:
+        data["mac"] = mac
+    started = time.time()
+    board.send("ports_start", data, cmd_id=cid)
+    end = board.wait_terminal(cid, 6.0, on_event)
+    elapsed = time.time() - started
+    name = end.get("name") if end else "TIMEOUT"
+    print("\n== ports %s %s: %s, open %d, %.1fs" % (ip, profile, name, len(opened), elapsed))
+    for d in sorted(opened, key=lambda x: x.get("port")):
+        print("  %5s/tcp open   %s" % (d.get("port"), d.get("service_guess", "")))
+    for d in other:
+        print("  %5s/tcp %s" % (d.get("port"), d.get("state")))
+    for d in infos:
+        print("  %5s %-4s %s" % (d.get("port"), d.get("source"), json.dumps(d.get("fields", {}), ensure_ascii=False)))
+    if end:
+        print("  %s" % json.dumps(end.get("data", {}), ensure_ascii=False))
+    return end, opened, infos
+
+
+def add_ports_args(p):
+    p.add_argument("ip")
+    p.add_argument("--profile", choices=["popular", "range", "all"], default="popular")
+    p.add_argument("--from", dest="frm", type=int, default=1)
+    p.add_argument("--to", type=int, default=1024)
+    p.add_argument("--mac", help="MAC цели для адресного ARP")
+    p.add_argument("--cancel-after", type=int, help="отправить cancel, когда проверено N портов")
+    p.add_argument("--cancel-stage", help="отправить cancel в начале этапа (service_probe)")
+    p.add_argument("--busy", action="store_true", help="во время скана отправить ping_start и ports_start")
+
+
+def ports_from_args(board, a):
+    return run_ports(board, a.ip, a.profile, a.frm, a.to, a.mac, a.cancel_after, a.cancel_stage, a.busy)
+
+
 def add_ping_args(p):
     p.add_argument("ip")
     p.add_argument("--count", type=int, default=4)
@@ -275,9 +350,11 @@ def session(board, fifo_path):
     wifi_connect(board)
     if not os.path.exists(fifo_path):
         os.mkfifo(fifo_path)
-    print("\nОжидаю команды в %s (hello|status|scan [full] [N] [hint=IP/MAC] [stage=X]|wifiscan|ping|wifi|raw <json>|quit)" % fifo_path, flush=True)
+    print("\nОжидаю команды в %s (hello|status|scan [full] [N] [hint=IP/MAC] [stage=X]|wifiscan|ping|ports|wifi|raw <json>|quit)" % fifo_path, flush=True)
     ping_parser = argparse.ArgumentParser(prog="ping", add_help=False)
     add_ping_args(ping_parser)
+    ports_parser = argparse.ArgumentParser(prog="ports", add_help=False)
+    add_ports_args(ports_parser)
 
     while True:
         with open(fifo_path, "r", encoding="utf-8") as fifo:
@@ -322,6 +399,13 @@ def session(board, fifo_path):
                               flush=True)
                         continue
                     run_ping(board, a.ip, a.count, a.interval_ms, a.timeout_ms, a.cancel_after)
+                elif cmd.startswith("ports "):
+                    try:
+                        a = ports_parser.parse_args(shlex.split(cmd)[1:])
+                    except SystemExit:
+                        print("?? ports <ip> [--profile popular|range|all] [--from A --to B] [--cancel-after N]", flush=True)
+                        continue
+                    ports_from_args(board, a)
                 elif cmd.startswith("raw "):
                     board.send_raw(cmd[4:])
                     while board.read_event(1.0) is not None:
@@ -347,6 +431,8 @@ def main():
     sp.add_argument("--cancel-stage", metavar="STAGE", help="отправить cancel в начале этапа (mdns, upnp, ...)")
     pp = sub.add_parser("ping")
     add_ping_args(pp)
+    pts = sub.add_parser("ports")
+    add_ports_args(pts)
     rp = sub.add_parser("raw")
     rp.add_argument("line")
     rp.add_argument("--wait", type=float, default=2.0)
@@ -375,6 +461,9 @@ def main():
     elif args.cmd == "ping":
         board.hello()
         run_ping(board, args.ip, args.count, args.interval_ms, args.timeout_ms, args.cancel_after)
+    elif args.cmd == "ports":
+        board.hello()
+        ports_from_args(board, args)
     elif args.cmd == "raw":
         board.send_raw(args.line)
         while board.read_event(args.wait) is not None:

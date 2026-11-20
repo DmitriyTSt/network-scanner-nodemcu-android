@@ -236,4 +236,67 @@
     <string name="err_USB_DISCONNECTED">USB отключён</string>
     <string name="err_BOARD_REBOOTED">плата перезагрузилась</string>
     <string name="err_INVALID_ARGUMENT">Плата отклонила параметры команды.</string>
+    <string name="err_HOST_UNREACHABLE">устройство не ответило на ARP: оно выключено, спит или сменило адрес</string>
+    <string name="err_INTERNAL_ERROR">внутренняя ошибка прошивки</string>
+    <string name="err_OPERATION_NOT_ACTIVE">операция уже завершилась</string>
+
+    <!-- Этап 4: TCP-порты -->
+    <string name="ports_title">TCP-порты</string>
+    <string name="ports_profile_popular">Популярные</string>
+    <string name="ports_profile_range">Диапазон</string>
+    <string name="ports_profile_all">Все</string>
+    <string name="ports_profile_popular_hint">%1$d распространённых портов домашней сети: веб-интерфейсы, SMB, SSH, печать, медиа, умный дом. Обычно несколько секунд.</string>
+    <string name="ports_profile_range_hint">Порты указанного диапазона.</string>
+    <string name="ports_profile_all_hint">Все 65 535 портов: обычно 2–5 минут, но если устройство молча отбрасывает подключения — несколько часов.</string>
+    <string name="ports_from">С порта</string>
+    <string name="ports_to">По порт</string>
+    <string name="ports_range_invalid">Порты — числа от 1 до 65535, начало не больше конца.</string>
+    <string name="action_scan_ports">Сканировать</string>
+    <string name="ports_unavailable_network">Сканирование портов доступно, когда плата подключена к сети «%1$s».</string>
+    <string name="ports_unsupported">Прошивка платы не поддерживает сканирование портов: нужна версия 0.5.0 или новее.</string>
+    <string name="ports_progress">Проверено %1$s из %2$s · открыто %3$d</string>
+    <string name="ports_eta">осталось ≈ %1$s</string>
+    <string name="ports_probe_progress">Проверка веб-сервисов: %1$d из %2$d</string>
+    <string name="ports_open_none">Открытых портов не найдено.</string>
+    <string name="ports_never">Порты ещё не проверялись.</string>
+    <string name="ports_port">%1$d/tcp</string>
+    <string name="ports_http">HTTP %1$d</string>
+    <string name="ports_redirect">перенаправляет на %1$s</string>
+    <string name="ports_realm">вход: %1$s</string>
+    <string name="ports_tls">TLS: %1$s</string>
+    <string name="ports_tls_until">до %1$s</string>
+    <string name="ports_tls_self_signed">самоподписанный</string>
+    <string name="ports_tls_issuer">выдан %1$s</string>
+    <string name="ports_tls_san">Имена: %1$s</string>
+    <string name="ports_last">Последняя проверка: %1$s, %2$s</string>
+    <string name="ports_last_popular">популярные порты</string>
+    <string name="ports_last_all">все порты</string>
+    <string name="ports_last_range">порты %1$d–%2$d</string>
+    <string name="ports_summary">Открыто %1$s · закрыто %2$s · не ответили %3$s</string>
+    <string name="ports_summary_errors">%1$s · ошибок %2$s</string>
+    <string name="ports_partial_cancelled">Проверка остановлена: проверено %1$s из %2$s портов. Открытые порты прошлых проверок сохранены.</string>
+    <string name="ports_partial_failed">Проверка прервана (%1$s): проверено %2$s из %3$s портов. Открытые порты прошлых проверок сохранены.</string>
+    <string name="ports_partial_failed_unknown">Проверка прервана (%1$s). Открытые порты прошлых проверок сохранены.</string>
+    <string name="ports_timeout_hint">«Не ответили» — нет ответа за 0,6 с. Это не доказывает защиту файрволом: пакет мог потеряться, а устройство — спать.</string>
+    <string name="ports_all_timeouts">Устройство не ответило ни на один порт: возможно, оно в режиме ожидания или отбрасывает подключения.</string>
+    <string name="ports_guess_hint">Сервис определён по номеру порта и ответу HTTP/TLS — это предположение.</string>
+    <string name="ports_all_confirm_title">Проверить все 65 535 портов?</string>
+    <string name="ports_all_confirm_text">Обычно это 2–5 минут. Если устройство молча отбрасывает подключения, проверка может идти несколько часов. Её можно отменить в любой момент или оставить идти в фоне.</string>
+    <string name="ports_stop_title">Остановить сканирование портов?</string>
+    <string name="ports_stop_text">Найденные открытые порты сохранятся. Сканирование можно оставить в фоне: ход виден на главном экране и в списке сети.</string>
+    <string name="action_continue_background">Продолжить в фоне</string>
+    <string name="duration_sec">%1$d с</string>
+    <string name="duration_min">%1$d мин</string>
+    <string name="duration_hour">%1$d ч %2$d мин</string>
+
+    <!-- Занятость платы -->
+    <string name="busy_banner_ports">Скан портов %1$s</string>
+    <string name="busy_banner_ports_progress">Скан портов %1$s · %2$d%%</string>
+    <string name="busy_banner_probe">Скан портов %1$s · веб-сервисы</string>
+    <string name="busy_board">Плата занята: %1$s. Дождитесь завершения или отмените.</string>
+    <string name="busy_connecting">подключение к Wi-Fi</string>
+    <string name="busy_network_scan">сканирование сети «%1$s»</string>
+    <string name="busy_ping">ping %1$s</string>
+    <string name="busy_ports">скан портов %1$s</string>
+    <string name="action_cancel_operation">Отменить текущую</string>
 </resources>
