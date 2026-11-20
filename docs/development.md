@@ -8,7 +8,7 @@ nodemcu/   прошивка ESP8266 (PlatformIO, Arduino core 3.1.2)
   src/           UART-протокол, Wi-Fi, ARP/ICMP, сканер, Enricher (rDNS, mDNS, NetBIOS, SSDP/UPnP, WS-Discovery)
 android/   приложение (Kotlin, Compose, AGP 9.3.1, Gradle 9.7.1)
   data/          Room (история сетей, устройства, сканы, имена/сервисы/атрибуты), ScanRecorder, OUI-база, распознавание; схема — app/schemas
-  ui/            экраны (Navigation Compose): главный (плата, Wi-Fi, история сетей), «Сети Wi-Fi», экран сети, карточка устройства
+  ui/            экраны (Navigation Compose): главный (плата, Wi-Fi, история сетей), «Сети Wi-Fi», экран сети, карточка устройства, порты; переходы — NavTransitions
 tools/     nmcu.py — хост-клиент протокола для проверки платы с компьютера
 ```
 
