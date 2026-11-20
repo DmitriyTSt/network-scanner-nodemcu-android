@@ -74,7 +74,8 @@ fun SessionState.isOn(network: NetworkEntity?): Boolean {
 
 /**
  * Экран сети: все известные устройства из истории. Найденные в последнем (или идущем) скане —
- * обычные, остальные — блёклые. Ход и итог скана — в шапке, как на этапе 1.
+ * обычные, остальные — блёклые и идут после них; внутри каждой группы — по IP.
+ * Ход и итог скана — в шапке, как на этапе 1.
  */
 @Composable
 fun NetworkScreen(
@@ -96,7 +97,7 @@ fun NetworkScreen(
     val rows = buildList {
         if (here) state.wifi?.let { add(ListRow.Self(it, boardVendor)) }
         snapshot?.items?.forEach { add(ListRow.Device(it)) }
-    }.sortedBy { DeviceMerger.ipSortKey(it.ip) }
+    }.sortedWith(compareBy({ !it.active }, { DeviceMerger.ipSortKey(it.ip) }))
 
     val snackbar = remember { SnackbarHostState() }
     ScanEndSnackbar(scan, snackbar)
@@ -284,18 +285,25 @@ private fun ScanEndSnackbar(scan: ScanState?, host: SnackbarHostState) {
     }
 }
 
+/** Устройство найдено в последнем (или идущем) скане; остальные показываются блёклыми и идут в конце списка. */
+private val DeviceItem.active: Boolean
+    get() = presence == Presence.FOUND || presence == Presence.NEW
+
 private sealed interface ListRow {
     val ip: String
     val key: String
+    val active: Boolean
 
     data class Self(val wifi: WifiInfo, val vendor: String?) : ListRow {
         override val ip: String get() = wifi.ip
         override val key: String get() = "self"
+        override val active: Boolean get() = true
     }
 
     data class Device(val item: DeviceItem) : ListRow {
         override val ip: String get() = item.device.currentIp
         override val key: String get() = "d:" + item.device.id
+        override val active: Boolean get() = item.active
     }
 }
 
@@ -330,7 +338,7 @@ private fun DeviceRow(item: DeviceItem, divider: Boolean, onClick: () -> Unit) {
         random = item.randomMac,
         name = item.shownName,
         vendor = item.vendor,
-        dimmed = item.presence != Presence.FOUND && item.presence != Presence.NEW,
+        dimmed = !item.active,
         highlight = false,
         onClick = onClick,
     )
