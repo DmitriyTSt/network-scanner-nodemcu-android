@@ -75,3 +75,23 @@ python3 -I tools/oui_build.py
 ```
 
 Скрипт скачивает три CSV IEEE (около 6 МБ) во временную папку (`--cache-dir` — другая папка) и пересобирает файл. `--from-dir <папка>` собирает из уже скачанных `oui.csv`, `mam.csv`, `oui36.csv` без сети.
+
+## Скриншоты для README
+
+Скриншоты в `docs/screenshots/` сняты на выдуманной сети. Demo-режим есть только в debug-сборке: `android/app/src/debug/.../demo/`. `DemoData` записывает в Room в памяти наблюдения в том же виде, в каком их присылает прошивка. Дальше они проходят через настоящие `EnrichmentParser`, OUI-базу и правила распознавания. `DemoActivity` рисует обычные экраны без платы.
+
+На эмуляторе (если подключено несколько устройств, задайте `ANDROID_SERIAL`) установите debug-сборку, затем включите чистый статус-бар:
+
+```bash
+adb shell settings put global sysui_demo_allowed 1 && adb shell am broadcast -a com.android.systemui.demo -e command enter && adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200 && adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false && adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e fully true -e mobile hide
+```
+
+Для каждого экрана (`home`, `network`, `device`) откройте его и после загрузки (несколько секунд, пока читается OUI-база) снимите скриншот:
+
+```bash
+adb shell am start -S -n ru.dmitriyt.nodemcunetscanner/.demo.DemoActivity --es screen network
+```
+
+```bash
+adb exec-out screencap -p > docs/screenshots/network.png
+```

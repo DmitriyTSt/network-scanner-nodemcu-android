@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Только debug: демо-экран для скриншотов README (docs/development.md). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name=".demo.DemoActivity"
+            android:exported="true" />
+    </application>
+</manifest>
